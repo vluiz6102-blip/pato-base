@@ -93,7 +93,11 @@ fun MediaStudioApp() {
  var brightness by remember{mutableFloatStateOf(0f)}; var contrast by remember{mutableFloatStateOf(1f)}; var saturation by remember{mutableFloatStateOf(1f)}
  var status by remember{mutableStateOf("")}; var busy by remember{mutableStateOf(false)}
  LaunchedEffect(uri){if(uri!=null){busy=true;source=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}};busy=false}}
- var result by remember { mutableStateOf<Bitmap?>(null) }\n LaunchedEffect(source,brightness,contrast,saturation){ result=withContext(Dispatchers.Default){source?.let{adjust(it,brightness,contrast,saturation)}} }
+  var result by remember { mutableStateOf<Bitmap?>(null) }
+  LaunchedEffect(source,brightness,contrast,saturation) {
+   result = withContext(Dispatchers.Default) { source?.let { adjust(it,brightness,contrast,saturation) } }
+  }
+  val rendered = result
  Column(modifier.fillMaxSize().padding(16.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("PHOTO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir foto")}}
   if(busy) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
