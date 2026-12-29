@@ -97,14 +97,20 @@ fun MediaStudioApp() {
  Column(modifier.fillMaxSize().padding(16.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("PHOTO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir foto")}}
   if(busy) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
-  else if(result==null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("Escolha uma imagem",color=Color.White);Button(onClick=onPick){Text("Selecionar imagem")}}}
+  else if(rendered==null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("Escolha uma imagem",color=Color.White);Button(onClick=onPick){Text("Selecionar imagem")}}}
   else {
-   Card(Modifier.fillMaxWidth().weight(1f),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D))) { Image(result.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit) }
+   Card(Modifier.fillMaxWidth().weight(1f),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D))) { Image(rendered!!.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit) }
    Spacer(Modifier.height(8.dp)); Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold)
    Adjust("Brilho",brightness,-0.5f..0.5f){brightness=it};Adjust("Contraste",contrast,0.5f..1.8f){contrast=it};Adjust("Saturação",saturation,0f..2f){saturation=it}
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
     OutlinedButton(onClick={brightness=0f;contrast=1f;saturation=1f},modifier=Modifier.weight(1f)){Text("Redefinir")}
-    Button(onClick={ scope.launch { val b=result; val ok=withContext(Dispatchers.IO){export(ctx,b)};status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar" } },modifier=Modifier.weight(1f)){Text("Exportar")}
+    Button(onClick={
+      val bitmapToSave = rendered
+      if (bitmapToSave != null) scope.launch {
+       val ok=withContext(Dispatchers.IO){export(ctx,bitmapToSave)}
+       status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar"
+      }
+     },modifier=Modifier.weight(1f)){Text("Exportar")}
    }
    Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
   }
