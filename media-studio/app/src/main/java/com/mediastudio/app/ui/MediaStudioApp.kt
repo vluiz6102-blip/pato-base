@@ -29,6 +29,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,8 +51,9 @@ private data class Module(val title:String,val detail:String,val page:Page)
 fun MediaStudioApp() {
  var page by remember { mutableStateOf(Page.HOME) }
  var photoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+ var videoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;page=Page.PHOTO} }
- val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null) page=Page.VIDEO }
+ val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;page=Page.VIDEO} }
  val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null) page=Page.AUDIO }
  Scaffold(containerColor=Color(0xFF090D18),bottomBar={
   NavigationBar(containerColor=Color(0xFF111827)) {
@@ -60,6 +66,7 @@ fun MediaStudioApp() {
   when(page) {
    Page.HOME -> Home(Modifier.padding(pad),{photoPicker.launch("image/*")},{picker.launch("video/*")},{audioPicker.launch("audio/*")},{page=it})
    Page.PHOTO -> PhotoLab(Modifier.padding(pad),photoUri,{photoPicker.launch("image/*")},{page=Page.HOME})
+   Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,{picker.launch("video/*")},{page=Page.HOME})
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
  }
@@ -85,6 +92,43 @@ fun MediaStudioApp() {
    items(modules) { m -> Card(onClick={if(m.page==Page.PHOTO)onPhoto() else if(m.page==Page.VIDEO)onVideo() else if(m.page==Page.AUDIO)onAudio() else onPage(m.page)},colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(18.dp),modifier=Modifier.height(112.dp)) {
     Column(Modifier.fillMaxSize().padding(14.dp),verticalArrangement=Arrangement.Bottom) { Text(m.title,color=Color.White,fontWeight=FontWeight.SemiBold); Text(m.detail,color=Color(0xFF9EABC2),fontSize=11.sp) }
    } }
+  }
+ }
+}
+
+
+@Composable private fun VideoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
+ val context=LocalContext.current
+ Column(modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   TextButton(onClick=onBack){Text("← Voltar")}
+   Text("VIDEO LAB",color=Color.White,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.weight(1f))
+   TextButton(onClick=onPick){Text("Abrir vídeo")}
+  }
+  if(uri==null) {
+   Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
+    Column(horizontalAlignment=Alignment.CenterHorizontally) {
+     Text("Escolha um vídeo para reproduzir",color=Color.White)
+     Button(onClick=onPick){Text("Selecionar vídeo")}
+    }
+   }
+  } else {
+   val player= remember(context,uri) {
+    ExoPlayer.Builder(context).build().apply {
+     setMediaItem(MediaItem.fromUri(uri))
+     prepare()
+    }
+   }
+   DisposableEffect(player) { onDispose { player.release() } }
+   AndroidView(
+    factory={ viewContext -> PlayerView(viewContext).apply { this.player=player; useController=true } },
+    update={ it.player=player },
+    modifier=Modifier.fillMaxWidth().height(250.dp)
+   )
+   Text("REPRODUÇÃO LOCAL",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
+   Text("Reprodução e busca na linha do tempo usam o player do Android. O arquivo original não é alterado.",color=Color(0xFFB7C2D6),fontSize=14.sp)
+   OutlinedButton(onClick=onPick){Text("Trocar vídeo")}
   }
  }
 }
