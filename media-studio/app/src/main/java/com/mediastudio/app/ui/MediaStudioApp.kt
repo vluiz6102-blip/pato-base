@@ -104,7 +104,7 @@ fun MediaStudioApp() {
    Adjust("Brilho",brightness,-0.5f..0.5f){brightness=it};Adjust("Contraste",contrast,0.5f..1.8f){contrast=it};Adjust("Saturação",saturation,0f..2f){saturation=it}
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
     OutlinedButton(onClick={brightness=0f;contrast=1f;saturation=1f},modifier=Modifier.weight(1f)){Text("Redefinir")}
-    Button(onClick={scope.launch { val b=result; val ok=withContext(Dispatchers.IO){export(ctx,b)};status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar" }},modifier=Modifier.weight(1f)){Text("Exportar")}
+    Button(onClick={ scope.launch { val b=result; val ok=withContext(Dispatchers.IO){export(ctx,b)};status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar" } },modifier=Modifier.weight(1f)){Text("Exportar")}
    }
    Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
   }
