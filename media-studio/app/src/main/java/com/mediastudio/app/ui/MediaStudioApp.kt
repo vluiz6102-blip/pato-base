@@ -98,7 +98,7 @@ fun MediaStudioApp() {
  LaunchedEffect(uri){if(uri!=null){busy=true;source=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}};busy=false}}
   var result by remember { mutableStateOf<Bitmap?>(null) }
   LaunchedEffect(source,brightness,contrast,saturation) {
-   result = withContext(Dispatchers.Default) { source?.let { adjust(it,brightness,contrast,saturation) } }
+   result = withContext(Dispatchers.Default) { source?.let { adjust(it,brightness,contrast,saturation,temperature,tint) } }
   }
   val rendered = result
  Column(modifier.fillMaxSize().padding(16.dp)) {
