@@ -92,8 +92,8 @@ fun MediaStudioApp() {
  var source by remember(uri){mutableStateOf<Bitmap?>(null)}
  var brightness by remember{mutableFloatStateOf(0f)}; var contrast by remember{mutableFloatStateOf(1f)}; var saturation by remember{mutableFloatStateOf(1f)}
  var status by remember{mutableStateOf("")}; var busy by remember{mutableStateOf(false)}
- LaunchedEffect(uri){if(uri!=null){busy=true;source=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it)}};busy=false}}
- val result= remember(source,brightness,contrast,saturation){source?.let{adjust(it,brightness,contrast,saturation)}}
+ LaunchedEffect(uri){if(uri!=null){busy=true;source=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}};busy=false}}
+ var result by remember { mutableStateOf<Bitmap?>(null) }\n LaunchedEffect(source,brightness,contrast,saturation){ result=withContext(Dispatchers.Default){source?.let{adjust(it,brightness,contrast,saturation)}} }
  Column(modifier.fillMaxSize().padding(16.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("PHOTO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir foto")}}
   if(busy) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
@@ -114,6 +114,15 @@ fun MediaStudioApp() {
 @Composable private fun Adjust(label:String,value:Float,range:ClosedFloatingPointRange<Float>,change:(Float)->Unit) {
  Row(verticalAlignment=Alignment.CenterVertically){Text(label,color=Color.White,fontSize=13.sp);Spacer(Modifier.weight(1f));Text(String.format(Locale.US,"%.2f",value),color=Color.LightGray,fontSize=12.sp)}
  Slider(value=value,onValueChange=change,valueRange=range)
+}
+private fun decodePreview(input: java.io.InputStream): Bitmap? {
+ val bytes=input.readBytes()
+ val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+ BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+ var sample=1
+ while(bounds.outWidth/sample>3072 || bounds.outHeight/sample>3072) sample*=2
+ val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888}
+ return BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
 }
 private fun adjust(src:Bitmap,brightness:Float,contrast:Float,saturation:Float):Bitmap {
  val out=Bitmap.createBitmap(src.width,src.height,Bitmap.Config.ARGB_8888)
