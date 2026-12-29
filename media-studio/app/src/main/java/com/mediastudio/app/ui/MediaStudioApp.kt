@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -91,6 +93,7 @@ fun MediaStudioApp() {
  val ctx= LocalContext.current; val scope= rememberCoroutineScope()
  var source by remember(uri){mutableStateOf<Bitmap?>(null)}
  var brightness by remember{mutableFloatStateOf(0f)}; var contrast by remember{mutableFloatStateOf(1f)}; var saturation by remember{mutableFloatStateOf(1f)}
+  var temperature by remember{mutableFloatStateOf(0f)}; var tint by remember{mutableFloatStateOf(0f)}; var showOriginal by remember{mutableStateOf(false)}
  var status by remember{mutableStateOf("")}; var busy by remember{mutableStateOf(false)}
  LaunchedEffect(uri){if(uri!=null){busy=true;source=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}};busy=false}}
   var result by remember { mutableStateOf<Bitmap?>(null) }
@@ -107,7 +110,7 @@ fun MediaStudioApp() {
    Spacer(Modifier.height(8.dp)); Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold)
    Adjust("Brilho",brightness,-0.5f..0.5f){brightness=it};Adjust("Contraste",contrast,0.5f..1.8f){contrast=it};Adjust("Saturação",saturation,0f..2f){saturation=it}
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    OutlinedButton(onClick={brightness=0f;contrast=1f;saturation=1f},modifier=Modifier.weight(1f)){Text("Redefinir")}
+    OutlinedButton(onClick={brightness=0f;contrast=1f;saturation=1f;temperature=0f;tint=0f;showOriginal=false},modifier=Modifier.weight(1f)){Text("Redefinir")}
     Button(onClick={
       val bitmapToSave = rendered
       if (bitmapToSave != null) scope.launch {
@@ -134,11 +137,12 @@ private fun decodePreview(input: java.io.InputStream): Bitmap? {
  val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888}
  return BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
 }
-private fun adjust(src:Bitmap,brightness:Float,contrast:Float,saturation:Float):Bitmap {
+private fun adjust(src:Bitmap,brightness:Float,contrast:Float,saturation:Float,temperature:Float,tint:Float):Bitmap {
  val out=Bitmap.createBitmap(src.width,src.height,Bitmap.Config.ARGB_8888)
  val sat=ColorMatrix().apply{setSaturation(saturation)}
  val c=contrast;val t=128f*(1f-c)+brightness*255f
- val cm=ColorMatrix(floatArrayOf(c,0f,0f,0f,t,0f,c,0f,0f,t,0f,0f,c,0f,t,0f,0f,0f,1f,0f))
+ val warm=temperature*24f; val magenta=tint*16f
+  val cm=ColorMatrix(floatArrayOf(c,0f,0f,0f,t+warm+magenta,0f,c,0f,0f,t-magenta*2f,0f,0f,c,0f,t-warm+magenta,0f,0f,0f,1f,0f))
  sat.postConcat(cm)
  Canvas(out).drawBitmap(src,0f,0f,Paint(Paint.ANTI_ALIAS_FLAG).apply{colorFilter=ColorMatrixColorFilter(sat)})
  return out
