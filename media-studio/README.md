@@ -16,3 +16,7 @@ Video Lab, Audio Lab, Media Tools, Meus Projetos, Smart Engine e aprimoramento p
 - APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 Sem API paga, conta ou servidor obrigatório. Processamento de foto atual é local.
+
+
+## Build status
+A compilação automatizada é executada pelo GitHub Actions a cada atualização do módulo Android.
