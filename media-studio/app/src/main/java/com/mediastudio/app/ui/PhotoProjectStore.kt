@@ -120,4 +120,34 @@ object PhotoProjectStore {
             .edit().putString(KEY_PROJECTS, array.toString()).apply()
         return project
     }
+    @Synchronized
+    fun delete(context: Context, id: String): Boolean {
+        val all = load(context)
+        val removed = all.firstOrNull { it.id == id } ?: return false
+        val remaining = all.filterNot { it.id == id }
+        val array = JSONArray()
+        remaining.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("sourcePath", item.sourcePath)
+                    .put("brightness", item.brightness.toDouble())
+                    .put("contrast", item.contrast.toDouble())
+                    .put("saturation", item.saturation.toDouble())
+                    .put("temperature", item.temperature.toDouble())
+                    .put("tint", item.tint.toDouble())
+                    .put("rotationDegrees", item.rotationDegrees)
+                    .put("cropRatio", item.cropRatio.toDouble())
+                    .put("createdAt", item.createdAt)
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_PROJECTS, array.toString()).apply()
+        if (remaining.none { it.sourcePath == removed.sourcePath }) {
+            File(removed.sourcePath).delete()
+        }
+        return true
+    }
+
 }
