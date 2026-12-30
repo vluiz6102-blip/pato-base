@@ -1015,13 +1015,14 @@ private data class PhotoAdjustments(
  var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
  var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
  var currentProject by remember(uri,project?.id){mutableStateOf(project)}
+ fun clearAiResult(){val old=aiResult;aiResult=null;if(old!=null && old!==source && old!==result && !old.isRecycled)old.recycle()}
  fun applyEdits(next:PhotoAdjustments,invalidateAi:Boolean=true){
   if(next!=edits){
    undoStack.add(edits)
    if(undoStack.size>40)undoStack.removeAt(0)
    redoStack.clear()
    edits=next
-   if(invalidateAi)aiResult=null
+   if(invalidateAi)clearAiResult()
    showOriginal=false
   }
  }
@@ -1029,7 +1030,7 @@ private data class PhotoAdjustments(
   if(undoStack.isNotEmpty()){
    redoStack.add(edits)
    edits=undoStack.removeAt(undoStack.lastIndex)
-   aiResult=null
+   clearAiResult()
    showOriginal=false
   }
  }
@@ -1037,7 +1038,7 @@ private data class PhotoAdjustments(
   if(redoStack.isNotEmpty()){
    undoStack.add(edits)
    edits=redoStack.removeAt(redoStack.lastIndex)
-   aiResult=null
+   clearAiResult()
    showOriginal=false
   }
  }
@@ -1050,9 +1051,14 @@ private data class PhotoAdjustments(
   if(uri!=null) {
    busy=true
    try {
-    source=withContext(Dispatchers.IO) {
+    val previousSource=source
+    val decoded=withContext(Dispatchers.IO) {
      ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}
     }
+    source=decoded
+    if(previousSource!=null && previousSource!==decoded && !previousSource.isRecycled)previousSource.recycle()
+    aiResult?.let{if(it!==previousSource && !it.isRecycled)it.recycle()}
+    aiResult=null
     if(source==null)status="Não foi possível abrir esta imagem."
    } catch(e:Exception) { status=e.message ?: "Falha ao carregar a imagem." }
    finally { busy=false }
@@ -1060,14 +1066,28 @@ private data class PhotoAdjustments(
  }
  var result by remember(uri){mutableStateOf<Bitmap?>(null)}
  LaunchedEffect(source,brightness,contrast,saturation,temperature,tint) {
-  result=withContext(Dispatchers.Default) {
-   source?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
+  val updated=withContext(Dispatchers.Default) {
+   source?.takeIf{!it.isRecycled}?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
   }
+  val previous=result
+  result=updated
+  if(previous!=null && previous!==source && previous!==aiResult && previous!==updated && !previous.isRecycled)previous.recycle()
  }
  val finalBitmap=remember(aiResult,result,edits.rotationDegrees,edits.cropRatio){
   (aiResult ?: result)?.let{transformPhoto(it,edits.rotationDegrees,edits.cropRatio)}
  }
  val displayed=if(showOriginal)source else finalBitmap
+ val latestBitmaps by rememberUpdatedState(listOfNotNull(source,result,aiResult,finalBitmap).distinct())
+ DisposableEffect(Unit){
+  onDispose{
+   latestBitmaps.forEach{bitmap->if(!bitmap.isRecycled)bitmap.recycle()}
+  }
+ }
+ DisposableEffect(finalBitmap,source,result,aiResult){
+  onDispose{
+   if(finalBitmap!=null && finalBitmap!==source && finalBitmap!==result && finalBitmap!==aiResult && !finalBitmap.isRecycled)finalBitmap.recycle()
+  }
+ }
 
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
   Row(verticalAlignment=Alignment.CenterVertically) {
@@ -1125,7 +1145,9 @@ private data class PhotoAdjustments(
        scope.launch {
         try {
          val enhanced=withContext(Dispatchers.IO){OfflinePhotoEnhancer.enhance(ctx,input)}
+         val previousAi=aiResult
          aiResult=enhanced
+         if(previousAi!=null && previousAi!==source && previousAi!==result && !previousAi.isRecycled)previousAi.recycle()
          status="Aprimoramento concluído. A imagem original continua intacta."
         } catch(e:Exception) {
          status="Não foi possível aprimorar: "+(e.message ?: "erro no modelo ou no processamento.")
