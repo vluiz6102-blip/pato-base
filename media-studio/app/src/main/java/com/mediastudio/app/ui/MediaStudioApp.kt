@@ -470,6 +470,8 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
  var format by remember(imageUri){mutableStateOf("JPEG")}
  var maxDimension by remember(imageUri){mutableFloatStateOf(4096f)}
  var quality by remember(imageUri){mutableFloatStateOf(90f)}
+ var videoOutputHeight by remember(videoUri){mutableIntStateOf(720)}
+ var videoOutputFps by remember(videoUri){mutableIntStateOf(30)}
  var busy by remember{mutableStateOf(false)}
  var exporting by remember{mutableStateOf(false)}
  var extractingAudio by remember{mutableStateOf(false)}
@@ -510,13 +512,21 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
   if(videoUri==null)Text("Selecione um vídeo para converter para MP4 ou extrair sua faixa de áudio.",color=Color(0xFFB7C2D6),fontSize=12.sp)
   else{
    Text("Vídeo carregado. O arquivo original será preservado.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+   Text("RESOLUÇÃO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
+   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(480,720,1080,1440).forEach{height->FilterChip(selected=videoOutputHeight==height,onClick={videoOutputHeight=height},enabled=!exporting,label={Text(height.toString()+"p")})}
+   }
+   Text("FPS máximo",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
+   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(24,30,60).forEach{fps->FilterChip(selected=videoOutputFps==fps,onClick={videoOutputFps=fps},enabled=!exporting,label={Text(fps.toString())})}
+   }
    if(exporting){
     LinearProgressIndicator(progress=progress/100f,modifier=Modifier.fillMaxWidth())
     Text("Processando: $progress%",color=Color(0xFFB7A4FF),fontSize=12.sp)
     OutlinedButton(onClick={transformer?.cancel();tempFile?.delete();transformer=null;exporting=false;status="Operação cancelada."},modifier=Modifier.fillMaxWidth()){Text("Cancelar")}
    }else{
-    Button(onClick={startVideoToolExport(context,videoUri,false,scope,{worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=false;progress=0;status="Convertendo vídeo para MP4..."},{message->exporting=false;transformer=null;tempFile=null;status=message})},enabled=!exporting,modifier=Modifier.fillMaxWidth()){Text("Converter vídeo para MP4")}
-    OutlinedButton(onClick={startVideoToolExport(context,videoUri,true,scope,{worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=true;progress=0;status="Extraindo áudio..."},{message->exporting=false;transformer=null;tempFile=null;status=message})},enabled=!exporting,modifier=Modifier.fillMaxWidth()){Text("Extrair áudio")}
+    Button(onClick={startVideoToolExport(context,videoUri,false,videoOutputHeight,videoOutputFps,scope,{worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=false;progress=0;status="Convertendo vídeo para MP4..."},{message->exporting=false;transformer=null;tempFile=null;status=message})},enabled=!exporting,modifier=Modifier.fillMaxWidth()){Text("Converter vídeo para MP4")}
+    OutlinedButton(onClick={startVideoToolExport(context,videoUri,true,videoOutputHeight,videoOutputFps,scope,{worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=true;progress=0;status="Extraindo áudio..."},{message->exporting=false;transformer=null;tempFile=null;status=message})},enabled=!exporting,modifier=Modifier.fillMaxWidth()){Text("Extrair áudio")}
    }
   }
   Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
@@ -527,6 +537,8 @@ private fun startVideoToolExport(
  context:Context,
  uri:android.net.Uri,
  extractAudio:Boolean,
+ outputHeight:Int,
+ outputFps:Int,
  scope:kotlinx.coroutines.CoroutineScope,
  onStarted:(Transformer,File)->Unit,
  onFinished:(String)->Unit
@@ -548,7 +560,12 @@ private fun startVideoToolExport(
  }
  try{
   val builder=EditedMediaItem.Builder(MediaItem.fromUri(uri))
-  if(extractAudio)builder.setRemoveVideo(true)
+  if(extractAudio){
+   builder.setRemoveVideo(true)
+  }else{
+   builder.setFrameRate(outputFps)
+   builder.setEffects(Effects(emptyList(),listOf(Presentation.createForHeight(outputHeight))))
+  }
   val worker=Transformer.Builder(context).addListener(listener).build()
   onStarted(worker,file)
   worker.start(builder.build(),file.absolutePath)
