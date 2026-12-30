@@ -90,11 +90,12 @@ fun MediaStudioApp() {
  var toolsVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var selectedPhotoProject by remember { mutableStateOf<SavedPhotoProject?>(null) }
  var selectedVideoProject by remember { mutableStateOf<SavedVideoProject?>(null) }
+ var selectedAudioProject by remember { mutableStateOf<SavedAudioProject?>(null) }
  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;selectedPhotoProject=null;page=Page.PHOTO} }
  val context=LocalContext.current
  val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if(uri!=null){persistVideoUri(context,uri);videoUri=uri;videoUris=listOf(uri);selectedVideoProject=null;page=Page.VIDEO} }
  val multiVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if(uris.isNotEmpty()){uris.forEach{persistVideoUri(context,it)};videoUris=uris;videoUri=uris.first();selectedVideoProject=null;page=Page.VIDEO} }
- val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> audioUri=uri; page=Page.AUDIO }
+ val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if(uri!=null){persistVideoUri(context,uri);audioUri=uri;selectedAudioProject=null;page=Page.AUDIO} }
  val toolsPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsUri=uri; page=Page.TOOLS }
  val toolsVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsVideoUri=uri; page=Page.TOOLS }
  Scaffold(containerColor=Color(0xFF090D18),bottomBar={
@@ -102,17 +103,17 @@ fun MediaStudioApp() {
    NavigationBarItem(page==Page.HOME,{page=Page.HOME},{Text("⌂")},label={Text("Início")})
    NavigationBarItem(page==Page.PHOTO,{photoPicker.launch("image/*")},{Text("▧")},label={Text("Fotos")})
    NavigationBarItem(page==Page.VIDEO,{picker.launch(arrayOf("video/*"))},{Text("▷")},label={Text("Vídeos")})
-   NavigationBarItem(page==Page.AUDIO,{page=Page.AUDIO},{Text("♫")},label={Text("Áudio")})
+   NavigationBarItem(page==Page.AUDIO,{audioPicker.launch(arrayOf("audio/*"))},{Text("♫")},label={Text("Áudio")})
   }
  }) { pad ->
   when(page) {
-   Page.HOME -> Home(Modifier.padding(pad),{photoPicker.launch("image/*")},{picker.launch(arrayOf("video/*"))},{audioPicker.launch("audio/*")},{page=it})
+   Page.HOME -> Home(Modifier.padding(pad),{photoPicker.launch("image/*")},{picker.launch(arrayOf("video/*"))},{audioPicker.launch(arrayOf("audio/*"))},{page=it})
    Page.PHOTO -> PhotoLab(Modifier.padding(pad),photoUri,selectedPhotoProject,{photoPicker.launch("image/*")},{page=Page.HOME})
    Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,videoUris,selectedVideoProject,{picker.launch(arrayOf("video/*"))},{multiVideoPicker.launch(arrayOf("video/*"))},{page=Page.HOME})
-   Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
+   Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,selectedAudioProject,{audioPicker.launch(arrayOf("audio/*"))},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
    Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{page=Page.HOME})
-   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME},{ saved -> selectedPhotoProject=saved;photoUri=android.net.Uri.fromFile(File(saved.sourcePath));page=Page.PHOTO },{ saved -> selectedVideoProject=saved;videoUris=saved.sourceUris.map{android.net.Uri.parse(it)};videoUri=videoUris.firstOrNull();page=Page.VIDEO })
+   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME},{ saved -> selectedPhotoProject=saved;photoUri=android.net.Uri.fromFile(File(saved.sourcePath));page=Page.PHOTO },{ saved -> selectedVideoProject=saved;videoUris=saved.sourceUris.map{android.net.Uri.parse(it)};videoUri=videoUris.firstOrNull();page=Page.VIDEO },{ saved -> selectedAudioProject=saved;audioUri=android.net.Uri.parse(saved.sourceUri);page=Page.AUDIO })
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
  }
@@ -353,7 +354,7 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
 }
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
-@Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
+@Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,project:SavedAudioProject?,onPick:()->Unit,onBack:()->Unit) {
  val context=LocalContext.current
  val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
  val player=remember(context,uri,sessionId) {
@@ -365,11 +366,14 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
  var playing by remember(player){mutableStateOf(false)}
  var position by remember(player){mutableLongStateOf(0L)}
  var duration by remember(player){mutableLongStateOf(0L)}
- var bass by remember(player){mutableFloatStateOf(.45f)}
- var surround by remember(player){mutableFloatStateOf(.35f)}
- var clarity by remember(player){mutableFloatStateOf(.35f)}
- var dynamicRange by remember(player){mutableFloatStateOf(.45f)}
- var profile by remember(player){mutableStateOf("Neutro")}
+ var bass by remember(player,project?.id){mutableFloatStateOf(project?.bass ?: .45f)}
+ var surround by remember(player,project?.id){mutableFloatStateOf(project?.spatial ?: .35f)}
+ var clarity by remember(player,project?.id){mutableFloatStateOf(project?.clarity ?: .35f)}
+ var dynamicRange by remember(player,project?.id){mutableFloatStateOf(project?.dynamics ?: .45f)}
+ var profile by remember(player,project?.id){mutableStateOf("Personalizado")}
+ var effectStatus by remember(player){mutableStateOf("")}
+ var currentAudioProject by remember(uri,project?.id){mutableStateOf(project)}
+ var savingAudioProject by remember{mutableStateOf(false)}
  LaunchedEffect(player){val p=player?:return@LaunchedEffect;while(isActive){position=p.currentPosition.coerceAtLeast(0L);duration=p.duration.takeIf{it>0}?:0L;playing=p.isPlaying;delay(250)}}
  LaunchedEffect(effects,bass,surround,clarity,dynamicRange){effects?.applyControls(bass,surround,clarity,dynamicRange)}
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
@@ -399,7 +403,22 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
   AudioControl("Espacialização virtual",surround){surround=it;profile="Personalizado"}
   AudioControl("Realce de clareza",clarity){clarity=it;profile="Personalizado"}
   AudioControl("Controle dinâmico",dynamicRange){dynamicRange=it;profile="Personalizado"}
-  Text(effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
+  Button(onClick={
+   if(uri!=null && !savingAudioProject){
+    savingAudioProject=true
+    scope.launch{
+     try{
+      val saved=withContext(Dispatchers.IO){AudioProjectStore.save(context,uri,currentAudioProject?.id,bass,surround,clarity,dynamicRange)}
+      currentAudioProject=saved
+      effectStatus="Projeto de áudio salvo em Meus Projetos."
+     }catch(e:Exception){effectStatus=e.message ?: "Não foi possível salvar o projeto de áudio."}
+     finally{savingAudioProject=false}
+    }
+   }
+  },enabled=uri!=null && !savingAudioProject,modifier=Modifier.fillMaxWidth()){
+   Text(if(savingAudioProject)"Salvando projeto..." else "Salvar projeto de áudio")
+  }
+  Text(if(effectStatus.isNotBlank())effectStatus else effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
   Text("A espacialização depende do efeito suportado pelo aparelho e funciona melhor com fones. Não transforma estéreo em áudio multicanal real.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
 }
