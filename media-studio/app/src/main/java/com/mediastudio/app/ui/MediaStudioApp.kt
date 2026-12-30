@@ -299,9 +299,9 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
     listOf("JPEG","PNG","WEBP").forEach{f->FilterChip(selected=format==f,onClick={format=f},label={Text(f)})}
    }
-   Text("Maior lado: \${maxDimension.toInt()} px",color=Color.White,fontSize=13.sp)
+   Text("Maior lado: ${maxDimension.toInt()} px",color=Color.White,fontSize=13.sp)
    Slider(value=maxDimension,onValueChange={maxDimension=it},valueRange=512f..4096f,steps=6)
-   Text("Qualidade: \${quality.toInt()}%",color=Color.White,fontSize=13.sp)
+   Text("Qualidade: ${quality.toInt()}%",color=Color.White,fontSize=13.sp)
    Slider(value=quality,onValueChange={quality=it},valueRange=50f..100f,steps=9,enabled=format!="PNG")
    Button(onClick={
     val src=bitmap
@@ -359,8 +359,8 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
  for((collection,kind) in collections){
   try{
    val projection=arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,MediaStore.MediaColumns.DATE_ADDED,MediaStore.MediaColumns.RELATIVE_PATH)
-   val selection="\${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-   context.contentResolver.query(collection,projection,selection,arrayOf("%MediaStudio%"),"\${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use{cursor->
+   val selection="${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+   context.contentResolver.query(collection,projection,selection,arrayOf("%MediaStudio%"),"${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use{cursor->
     val nameIdx=cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
     val dateIdx=cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
     while(cursor.moveToNext()){
