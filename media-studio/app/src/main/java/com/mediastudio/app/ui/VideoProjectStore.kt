@@ -153,4 +153,47 @@ object VideoProjectStore {
             .edit().putString(KEY_PROJECTS, array.toString()).apply()
         return project
     }
+    @Synchronized
+    fun delete(context: Context, id: String): Boolean {
+        val all = load(context)
+        val removed = all.firstOrNull { it.id == id } ?: return false
+        val remaining = all.filterNot { it.id == id }
+        val array = JSONArray()
+        remaining.forEach { item ->
+            val sources = JSONArray()
+            item.sourceUris.forEach(sources::put)
+            array.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("sourceUris", sources)
+                    .put("startMs", item.startMs)
+                    .put("endMs", item.endMs)
+                    .put("brightness", item.brightness.toDouble())
+                    .put("contrast", item.contrast.toDouble())
+                    .put("saturation", item.saturation.toDouble())
+                    .put("speed", item.speed.toDouble())
+                    .put("rotationDegrees", item.rotationDegrees)
+                    .put("overlayText", item.overlayText)
+                    .put("outputHeight", item.outputHeight)
+                    .put("outputFps", item.outputFps)
+                    .put("muteAudio", item.muteAudio)
+                    .put("createdAt", item.createdAt)
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_PROJECTS, array.toString()).apply()
+        removed.sourceUris.distinct().forEach { raw ->
+            val stillUsed = remaining.any { raw in it.sourceUris }
+            if (!stillUsed) {
+                try {
+                    context.contentResolver.releasePersistableUriPermission(
+                        Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+        return true
+    }
+
 }
