@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
@@ -91,6 +92,7 @@ fun MediaStudioApp() {
  var audioUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+ var toolsAudioUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var selectedPhotoProject by remember { mutableStateOf<SavedPhotoProject?>(null) }
  var selectedVideoProject by remember { mutableStateOf<SavedVideoProject?>(null) }
  var selectedAudioProject by remember { mutableStateOf<SavedAudioProject?>(null) }
@@ -101,6 +103,7 @@ fun MediaStudioApp() {
  val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if(uri!=null){persistVideoUri(context,uri);audioUri=uri;selectedAudioProject=null;page=Page.AUDIO} }
  val toolsPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsUri=uri; page=Page.TOOLS }
  val toolsVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsVideoUri=uri; page=Page.TOOLS }
+ val toolsAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if(uri!=null){persistVideoUri(context,uri);toolsAudioUri=uri;page=Page.TOOLS} }
  Scaffold(containerColor=Color(0xFF090D18),bottomBar={
   NavigationBar(containerColor=Color(0xFF111827)) {
    NavigationBarItem(page==Page.HOME,{page=Page.HOME},{Text("⌂")},label={Text("Início")})
@@ -115,7 +118,7 @@ fun MediaStudioApp() {
    Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,videoUris,selectedVideoProject,{picker.launch(arrayOf("video/*"))},{multiVideoPicker.launch(arrayOf("video/*"))},{page=Page.HOME})
    Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,selectedAudioProject,{audioPicker.launch(arrayOf("audio/*"))},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
-   Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{page=Page.HOME})
+   Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,toolsAudioUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{toolsAudioPicker.launch(arrayOf("audio/*"))},{page=Page.HOME})
    Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME},{ saved -> selectedPhotoProject=saved;photoUri=android.net.Uri.fromFile(File(saved.sourcePath));page=Page.PHOTO },{ saved -> selectedVideoProject=saved;videoUris=saved.sourceUris.map{android.net.Uri.parse(it)};videoUri=videoUris.firstOrNull();page=Page.VIDEO },{ saved -> selectedAudioProject=saved;audioUri=android.net.Uri.parse(saved.sourceUri);page=Page.AUDIO })
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
@@ -639,8 +642,10 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
  modifier:Modifier,
  imageUri:android.net.Uri?,
  videoUri:android.net.Uri?,
+ audioUri:android.net.Uri?,
  onPickImage:()->Unit,
  onPickVideo:()->Unit,
+ onPickAudio:()->Unit,
  onBack:()->Unit
 ){
  val context=LocalContext.current
@@ -668,6 +673,7 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
    OutlinedButton(onClick=onPickImage,modifier=Modifier.weight(1f)){Text(if(imageUri==null)"Selecionar imagem" else "Trocar imagem")}
    OutlinedButton(onClick=onPickVideo,modifier=Modifier.weight(1f)){Text(if(videoUri==null)"Selecionar vídeo" else "Trocar vídeo")}
+   OutlinedButton(onClick=onPickAudio,modifier=Modifier.weight(1f)){Text(if(audioUri==null)"Selecionar áudio" else "Trocar áudio")}
   }
   if(busy && bitmap==null)Box(Modifier.fillMaxWidth().height(140.dp),contentAlignment=Alignment.Center){CircularProgressIndicator()}
   else if(bitmap!=null){
@@ -688,6 +694,15 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
   }else Text("JPEG, PNG e WEBP com redimensionamento e qualidade ajustável.",color=Color(0xFFB7C2D6),fontSize=12.sp)
   Divider(color=Color(0xFF27344A))
   Text("VÍDEOS E ÁUDIO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  if(audioUri!=null){
+   Text("Áudio selecionado. A conversão será local e salvará uma cópia AAC/M4A.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+   OutlinedButton(onClick={
+    startAudioTranscode(context,audioUri,scope,
+     {worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=true;progress=0;status="Convertendo faixa para AAC/M4A..."},
+     {message->exporting=false;transformer=null;tempFile=null;status=message}
+    )
+   },enabled=!exporting && !busy,modifier=Modifier.fillMaxWidth()){Text("Converter áudio para M4A")}
+  }
   if(videoUri==null)Text("Selecione um vídeo para converter para MP4 ou extrair sua faixa de áudio.",color=Color(0xFFB7C2D6),fontSize=12.sp)
   else{
    Text("Vídeo carregado. O arquivo original será preservado.",color=Color(0xFFB7C2D6),fontSize=12.sp)
@@ -712,6 +727,35 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
   Text("Conversões são processadas localmente e geram arquivos novos. A compatibilidade final depende dos codecs presentes no Android.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
 }
+private fun startAudioTranscode(
+ context:Context,
+ uri:android.net.Uri,
+ scope:kotlinx.coroutines.CoroutineScope,
+ onStarted:(Transformer,File)->Unit,
+ onFinished:(String)->Unit
+){
+ val file=File(context.cacheDir,"media_studio_audio_"+System.currentTimeMillis()+".m4a")
+ val listener=object:Transformer.Listener{
+  override fun onCompleted(composition:Composition,result:ExportResult){
+   scope.launch{
+    val saved=withContext(Dispatchers.IO){copyToolOutputToMediaStore(context,file,true)}
+    file.delete()
+    onFinished(if(saved)"Áudio AAC/M4A salvo em Music/MediaStudio." else "Conversão concluída, mas não foi possível salvar a faixa.")
+   }
+  }
+  override fun onError(composition:Composition,result:ExportResult,exception:ExportException){
+   file.delete()
+   onFinished("Falha ao converter áudio: "+(exception.message?:"formato não suportado."))
+  }
+ }
+ try{
+  val edited=EditedMediaItem.Builder(MediaItem.fromUri(uri)).setRemoveVideo(true).build()
+  val worker=Transformer.Builder(context).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(listener).build()
+  onStarted(worker,file)
+  worker.start(edited,file.absolutePath)
+ }catch(e:Exception){file.delete();onFinished("Não foi possível iniciar a conversão: "+(e.message?:"erro desconhecido."))}
+}
+
 private fun startVideoToolExport(
  context:Context,
  uri:android.net.Uri,
