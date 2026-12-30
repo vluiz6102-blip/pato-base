@@ -267,7 +267,7 @@ fun MediaStudioApp() {
      scope.launch{
       try{
        val saved=withContext(Dispatchers.IO){
-        VideoProjectStore.save(context,orderedClips,currentVideoProject?.id,startMs.toLong(),endMs.toLong(),videoBrightness,videoContrast,videoSaturation,videoSpeed,videoRotation,overlayText,outputHeight,outputFps,muteAudio)
+        VideoProjectStore.save(context,orderedClips,currentVideoProject?.id,startMs.toLong(),endMs.toLong(),videoBrightness,videoContrast,videoSaturation,videoSpeed,videoRotation,overlayText,outputHeight,outputFps,muteAudio,aiVideoOutputEdge)
        }
        currentVideoProject=saved
        status="Projeto de vídeo salvo em Meus Projetos."
