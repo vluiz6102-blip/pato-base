@@ -79,12 +79,14 @@ fun MediaStudioApp() {
  var page by remember { mutableStateOf(Page.HOME) }
  var photoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var videoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+ var videoUris by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
  var audioUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var selectedPhotoProject by remember { mutableStateOf<SavedPhotoProject?>(null) }
  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;selectedPhotoProject=null;page=Page.PHOTO} }
- val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;page=Page.VIDEO} }
+ val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;videoUris=listOf(uri);page=Page.VIDEO} }
+ val multiVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if(uris.isNotEmpty()){videoUris=uris;videoUri=uris.first();page=Page.VIDEO} }
  val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> audioUri=uri; page=Page.AUDIO }
  val toolsPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsUri=uri; page=Page.TOOLS }
  val toolsVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsVideoUri=uri; page=Page.TOOLS }
@@ -99,7 +101,7 @@ fun MediaStudioApp() {
   when(page) {
    Page.HOME -> Home(Modifier.padding(pad),{photoPicker.launch("image/*")},{picker.launch("video/*")},{audioPicker.launch("audio/*")},{page=it})
    Page.PHOTO -> PhotoLab(Modifier.padding(pad),photoUri,selectedPhotoProject,{photoPicker.launch("image/*")},{page=Page.HOME})
-   Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,{picker.launch("video/*")},{page=Page.HOME})
+   Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,videoUris,{picker.launch("video/*")},{multiVideoPicker.launch("video/*")},{page=Page.HOME})
    Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
    Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{page=Page.HOME})
@@ -135,7 +137,7 @@ fun MediaStudioApp() {
 
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
-@Composable private fun VideoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit){
+@Composable private fun VideoLab(modifier:Modifier,uri:android.net.Uri?,clips:List<android.net.Uri>,onPick:()->Unit,onPickMultiple:()->Unit,onBack:()->Unit){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
  var durationMs by remember(uri){mutableLongStateOf(0L)}
@@ -152,6 +154,7 @@ fun MediaStudioApp() {
  var status by remember(uri){mutableStateOf("")}
  var activeTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
  var outputFile by remember(uri){mutableStateOf<File?>(null)}
+ var orderedClips by remember(clips){mutableStateOf(clips)}
  val player=remember(context,uri){
   if(uri==null)null else ExoPlayer.Builder(context).build().apply{
    addListener(object:Player.Listener{
@@ -165,7 +168,7 @@ fun MediaStudioApp() {
  DisposableEffect(player){onDispose{player?.release()}}
  LaunchedEffect(exporting,activeTransformer){
   while(exporting){
-   val holder=ProgressHolder()
+   val hnewer=ProgressHolder()
    val state=activeTransformer?.getProgress(holder)?:return@LaunchedEffect
    if(state==Transformer.PROGRESS_STATE_AVAILABLE)exportPercent=holder.progress
    delay(500)
@@ -184,6 +187,37 @@ fun MediaStudioApp() {
    }
   }else{
    AndroidView(factory={vc->PlayerView(vc).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(220.dp))
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    OutlinedButton(onClick=onPick,modifier=Modifier.weight(1f)){Text("Abrir um vídeo")}
+    OutlinedButton(onClick=onPickMultiple,modifier=Modifier.weight(1f)){Text("Selecionar vários")}
+   }
+   if(orderedClips.size>1){
+    Text("JUNTAR VÍDEOS • ${orderedClips.size} clipes",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+    orderedClips.forEachIndexed{index,clip->
+     Row(Modifier.fillMaxWidth().background(Color(0xFF151D2D),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+      Text("${index+1}. ${clip.lastPathSegment ?: "Vídeo"}",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f),maxLines=1)
+      TextButton(onClick={if(index>0)orderedClips=orderedClips.toMutableList().also{val item=it.removeAt(index);it.add(index-1,item)}},enabled=index>0 && !exporting){Text("↑")}
+      TextButton(onClick={if(index<orderedClips.lastIndex)orderedClips=orderedClips.toMutableList().also{val item=it.removeAt(index);it.add(index+1,item)}},enabled=index<orderedClips.lastIndex && !exporting){Text("↓")}
+      TextButton(onClick={orderedClips=orderedClips.filterIndexed{idx,_->idx!=index}},enabled=!exporting){Text("×")}
+     }
+    }
+    Button(onClick={
+     if(orderedClips.size<2){status="Selecione pelo menos dois vídeos."}
+     else try{
+      val items=orderedClips.map{clipUri->EditedMediaItem.Builder(MediaItem.fromUri(clipUri)).setFrameRate(30).setEffects(Effects(emptyList(),listOf(Presentation.createForHeight(720)))).build()}
+      val sequence=androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(items)
+      val composition=Composition.Builder(sequence).build()
+      val file=File(context.cacheDir,"media_studio_join_"+System.currentTimeMillis()+".mp4")
+      outputFile=file;exportPercent=0;status="Juntando ${orderedClips.size} vídeos..."
+      val listener=object:Transformer.Listener{
+       override fun onCompleted(composition:Composition,result:ExportResult){scope.launch{val saved=withContext(Dispatchers.IO){exportVideoToMediaStore(context,file)};file.delete();exporting=false;activeTransformer=null;exportPercent=100;status=if(saved)"Vídeos unidos e salvos em Movies/MediaStudio." else "Junção concluída, mas não foi possível salvar."}}
+       override fun onError(composition:Composition,result:ExportResult,exception:ExportException){file.delete();exporting=false;activeTransformer=null;status="Falha ao juntar vídeos: "+(exception.message?:"formato incompatível.")}
+      }
+      val worker=Transformer.Builder(context).addListener(listener).build()
+      activeTransformer=worker;exporting=true;worker.start(composition,file.absolutePath)
+     }catch(e:Exception){exporting=false;status="Não foi possível iniciar a junção: "+(e.message?:"erro desconhecido")}
+    },enabled=orderedClips.size>1 && !exporting,modifier=Modifier.fillMaxWidth()){Text("Juntar e exportar MP4")}
+   }
    Text("CORTAR E EXPORTAR",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Text("Início: "+formatAudioTime(startMs.toLong()),color=Color.White,fontSize=13.sp)
    Slider(value=startMs.coerceIn(0f,(durationMs-1000L).coerceAtLeast(0L).toFloat()),onValueChange={v->
