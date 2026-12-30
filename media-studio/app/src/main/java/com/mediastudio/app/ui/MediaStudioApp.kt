@@ -112,7 +112,7 @@ fun MediaStudioApp() {
    Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
    Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{page=Page.HOME})
-   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME},{ saved -> selectedPhotoProject=saved;photoUri=android.net.Uri.fromFile(File(saved.sourcePath));page=Page.PHOTO }) { saved -> selectedVideoProject=saved;videoUris=saved.sourceUris.map{android.net.Uri.parse(it)};videoUri=videoUris.firstOrNull();page=Page.VIDEO }
+   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME},{ saved -> selectedPhotoProject=saved;photoUri=android.net.Uri.fromFile(File(saved.sourcePath));page=Page.PHOTO },{ saved -> selectedVideoProject=saved;videoUris=saved.sourceUris.map{android.net.Uri.parse(it)};videoUri=videoUris.firstOrNull();page=Page.VIDEO })
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
  }
@@ -228,6 +228,23 @@ fun MediaStudioApp() {
       activeTransformer=worker;exporting=true;worker.start(composition,file.absolutePath)
      }catch(e:Exception){exporting=false;status="Não foi possível iniciar a junção: "+(e.message?:"erro desconhecido")}
     },enabled=orderedClips.size>1 && !exporting,modifier=Modifier.fillMaxWidth()){Text("Juntar e exportar MP4")}
+   }
+   Button(onClick={
+    if(orderedClips.isNotEmpty() && !savingVideoProject){
+     savingVideoProject=true
+     scope.launch{
+      try{
+       val saved=withContext(Dispatchers.IO){
+        VideoProjectStore.save(context,orderedClips,currentVideoProject?.id,startMs.toLong(),endMs.toLong(),videoBrightness,videoContrast,videoSaturation,videoRotation,overlayText,outputHeight,outputFps,muteAudio)
+       }
+       currentVideoProject=saved
+       status="Projeto de vídeo salvo em Meus Projetos."
+      }catch(e:Exception){status=e.message ?: "Não foi possível salvar o projeto de vídeo."}
+      finally{savingVideoProject=false}
+     }
+    }
+   },enabled=orderedClips.isNotEmpty() && !exporting && !savingVideoProject,modifier=Modifier.fillMaxWidth()){
+    Text(if(savingVideoProject)"Salvando projeto..." else "Salvar projeto de vídeo")
    }
    Text("CORTAR E EXPORTAR",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Text("Início: "+formatAudioTime(startMs.toLong()),color=Color.White,fontSize=13.sp)
@@ -650,15 +667,18 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
 @Composable private fun ProjectsScreen(
  modifier:Modifier,
  onBack:()->Unit,
- onOpenProject:(SavedPhotoProject)->Unit
+ onOpenProject:(SavedPhotoProject)->Unit,
+ onOpenVideoProject:(SavedVideoProject)->Unit
 ){
  val context=LocalContext.current
  var exports by remember{mutableStateOf<List<ExportEntry>>(emptyList())}
  var projects by remember{mutableStateOf<List<SavedPhotoProject>>(emptyList())}
+ var videoProjects by remember{mutableStateOf<List<SavedVideoProject>>(emptyList())}
  LaunchedEffect(Unit){
-  val stored=withContext(Dispatchers.IO){PhotoProjectStore.load(context) to loadRecentExports(context)}
+  val stored=withContext(Dispatchers.IO){Triple(PhotoProjectStore.load(context),VideoProjectStore.load(context),loadRecentExports(context))}
   projects=stored.first
-  exports=stored.second
+  videoProjects=stored.second
+  exports=stored.third
  }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
   TextButton(onClick=onBack){Text("← Início")}
@@ -671,6 +691,17 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
      Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
      Text("Projeto de foto • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
      Text("Toque para continuar editando",color=Color(0xFFB7A4FF),fontSize=11.sp)
+    }
+   }
+  }
+  Text("PROJETOS DE VÍDEO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  if(videoProjects.isEmpty())Text("Ainda não há projetos de vídeo salvos.",color=Color(0xFFB7C2D6),fontSize=13.sp)
+  videoProjects.forEach{project->
+   Card(onClick={onOpenVideoProject(project)},colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(14.dp)){
+    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+     Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
+     Text("Vídeo • "+project.sourceUris.size+" clipes • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
+     Text("Toque para reabrir a edição",color=Color(0xFFB7A4FF),fontSize=11.sp)
     }
    }
   }
@@ -957,6 +988,12 @@ private fun export(ctx:android.content.Context,b:Bitmap):Boolean {
  val uri=ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,v)?:return false
  return try{ctx.contentResolver.openOutputStream(uri)?.use{b.compress(Bitmap.CompressFormat.JPEG,95,it)}?:false}catch(e:Exception){ctx.contentResolver.delete(uri,null,null);false}
 }
+private fun persistVideoUri(context:Context,uri:android.net.Uri){
+ try{
+  context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+ }catch(_:SecurityException){}catch(_:IllegalArgumentException){}
+}
+
 @Composable private fun ModuleScreen(modifier:Modifier,title:String,onBack:()->Unit) {
  Column(modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
   TextButton(onClick=onBack){Text("← Início")}
