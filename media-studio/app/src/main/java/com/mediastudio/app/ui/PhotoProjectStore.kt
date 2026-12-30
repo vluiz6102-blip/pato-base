@@ -18,6 +18,8 @@ data class SavedPhotoProject(
     val saturation: Float,
     val temperature: Float,
     val tint: Float,
+    val rotationDegrees: Int,
+    val cropRatio: Float,
     val createdAt: Long
 )
 
@@ -45,6 +47,8 @@ object PhotoProjectStore {
                             saturation = item.optDouble("saturation", 1.0).toFloat(),
                             temperature = item.optDouble("temperature", 0.0).toFloat(),
                             tint = item.optDouble("tint", 0.0).toFloat(),
+                            rotationDegrees = item.optInt("rotationDegrees", 0),
+                            cropRatio = item.optDouble("cropRatio", 0.0).toFloat(),
                             createdAt = item.optLong("createdAt", 0L)
                         )
                     )
@@ -64,7 +68,9 @@ object PhotoProjectStore {
         contrast: Float,
         saturation: Float,
         temperature: Float,
-        tint: Float
+        tint: Float,
+        rotationDegrees: Int = 0,
+        cropRatio: Float = 0f
     ): SavedPhotoProject {
         val now = System.currentTimeMillis()
         val id = existingId ?: now.toString()
@@ -88,6 +94,8 @@ object PhotoProjectStore {
             saturation = saturation,
             temperature = temperature,
             tint = tint,
+            rotationDegrees = rotationDegrees,
+            cropRatio = cropRatio,
             createdAt = now
         )
         val projects = load(context).filterNot { it.id == id } + project
@@ -103,6 +111,8 @@ object PhotoProjectStore {
                     .put("saturation", item.saturation.toDouble())
                     .put("temperature", item.temperature.toDouble())
                     .put("tint", item.tint.toDouble())
+                    .put("rotationDegrees", item.rotationDegrees)
+                    .put("cropRatio", item.cropRatio.toDouble())
                     .put("createdAt", item.createdAt)
             )
         }
