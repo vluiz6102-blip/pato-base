@@ -53,6 +53,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
@@ -142,6 +143,8 @@ fun MediaStudioApp() {
  var videoBrightness by remember(uri){mutableFloatStateOf(0f)}
  var videoContrast by remember(uri){mutableFloatStateOf(0f)}
  var videoSaturation by remember(uri){mutableFloatStateOf(1f)}
+ var outputHeight by remember(uri){mutableIntStateOf(0)}
+ var outputFps by remember(uri){mutableIntStateOf(30)}
  var muteAudio by remember(uri){mutableStateOf(false)}
  var exporting by remember(uri){mutableStateOf(false)}
  var exportPercent by remember(uri){mutableIntStateOf(0)}
@@ -196,6 +199,16 @@ fun MediaStudioApp() {
    Adjust("Brilho",videoBrightness,-0.5f..0.5f){videoBrightness=it}
    Adjust("Contraste",videoContrast,-0.5f..0.5f){videoContrast=it}
    Adjust("Saturação",videoSaturation,0f..2f){videoSaturation=it}
+   Text("RESOLUÇÃO DE SAÍDA",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(0 to "Original",480 to "480p",720 to "720p",1080 to "1080p",1440 to "1440p",2160 to "4K").forEach{(height,label)->
+     FilterChip(selected=outputHeight==height,onClick={outputHeight=height},enabled=!exporting,label={Text(label,fontSize=11.sp)})
+    }
+   }
+   Text("LIMITE DE QUADROS POR SEGUNDO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    listOf(24,30,60).forEach{fps->FilterChip(selected=outputFps==fps,onClick={outputFps=fps},enabled=!exporting,label={Text("$fps FPS")})}
+   }
    Row(verticalAlignment=Alignment.CenterVertically){
     Checkbox(checked=muteAudio,onCheckedChange={muteAudio=it},enabled=!exporting)
     Text("Remover áudio original",color=Color.White,fontSize=13.sp)
@@ -215,13 +228,18 @@ fun MediaStudioApp() {
        val item=MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build()
        val videoEffects=Effects(
         emptyList(),
-        listOf(
-         Brightness(videoBrightness),
-         Contrast(videoContrast),
-         HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build()
-        )
+        buildList {
+         add(Brightness(videoBrightness))
+         add(Contrast(videoContrast))
+         add(HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build())
+         if(outputHeight>0)add(Presentation.createForHeight(outputHeight))
+        }
        )
-       val edited=EditedMediaItem.Builder(item).setEffects(videoEffects).setRemoveAudio(muteAudio).build()
+       val edited=EditedMediaItem.Builder(item)
+        .setEffects(videoEffects)
+        .setFrameRate(outputFps)
+        .setRemoveAudio(muteAudio)
+        .build()
        val file=File(context.cacheDir,"media_studio_clip_"+System.currentTimeMillis()+".mp4")
        outputFile=file;exportPercent=0;status="Preparando exportação..."
        val listener=object:Transformer.Listener{
