@@ -264,7 +264,28 @@ fun MediaStudioApp() {
     Button(onClick={
      if(orderedClips.size<2){status="Selecione pelo menos dois vídeos."}
      else try{
-      val items=orderedClips.map{clipUri->EditedMediaItem.Builder(MediaItem.fromUri(clipUri)).setFrameRate(30).setEffects(Effects(emptyList(),listOf(Presentation.createForHeight(720)))).build()}
+      val items=orderedClips.map{clipUri->
+       val sourceHasAudio=hasAudioTrack(context,clipUri)
+       val linkedSpeed=if(videoSpeed!=1f && !muteAudio && sourceHasAudio)Effects.createExperimentalSpeedChangingEffect(fixedSpeedProvider(videoSpeed))else null
+       val clipEffects=Effects(
+        linkedSpeed?.let{listOf(it.first)}?:emptyList(),
+        buildList {
+         linkedSpeed?.second?.let{add(it)}
+         if(videoSpeed!=1f && linkedSpeed==null)add(SpeedChangeEffect(videoSpeed))
+         add(Brightness(videoBrightness))
+         add(Contrast(videoContrast))
+         add(HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build())
+         if(videoRotation!=0)add(ScaleAndRotateTransformation.Builder().setRotationDegrees(videoRotation.toFloat()).build())
+         if(overlayText.isNotBlank())add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(SpannableString(overlayText)))))
+         if(outputHeight>0)add(Presentation.createForHeight(outputHeight))
+        }
+       )
+       EditedMediaItem.Builder(MediaItem.fromUri(clipUri))
+        .setFrameRate(outputFps)
+        .setEffects(clipEffects)
+        .setRemoveAudio(muteAudio)
+        .build()
+      }
       val sequence=androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(items)
       val composition=Composition.Builder(sequence).build()
       val file=File(context.cacheDir,"media_studio_join_"+System.currentTimeMillis()+".mp4")
