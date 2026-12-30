@@ -356,6 +356,7 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,project:SavedAudioProject?,onPick:()->Unit,onBack:()->Unit) {
  val context=LocalContext.current
+ val scope=rememberCoroutineScope()
  val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
  val player=remember(context,uri,sessionId) {
   if(uri==null)null else ExoPlayer.Builder(context).build().apply{if(sessionId>0)setAudioSessionId(sessionId);setMediaItem(MediaItem.fromUri(uri));prepare()}
@@ -683,21 +684,33 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
  if(output!==source)output.recycle()
  return success
 }
+private data class ProjectLists(
+ val photos:List<SavedPhotoProject>,
+ val videos:List<SavedVideoProject>,
+ val audio:List<SavedAudioProject>,
+ val exports:List<ExportEntry>
+)
+
 @Composable private fun ProjectsScreen(
  modifier:Modifier,
  onBack:()->Unit,
  onOpenProject:(SavedPhotoProject)->Unit,
- onOpenVideoProject:(SavedVideoProject)->Unit
+ onOpenVideoProject:(SavedVideoProject)->Unit,
+ onOpenAudioProject:(SavedAudioProject)->Unit
 ){
  val context=LocalContext.current
  var exports by remember{mutableStateOf<List<ExportEntry>>(emptyList())}
  var projects by remember{mutableStateOf<List<SavedPhotoProject>>(emptyList())}
  var videoProjects by remember{mutableStateOf<List<SavedVideoProject>>(emptyList())}
+ var audioProjects by remember{mutableStateOf<List<SavedAudioProject>>(emptyList())}
  LaunchedEffect(Unit){
-  val stored=withContext(Dispatchers.IO){Triple(PhotoProjectStore.load(context),VideoProjectStore.load(context),loadRecentExports(context))}
-  projects=stored.first
-  videoProjects=stored.second
-  exports=stored.third
+  val stored=withContext(Dispatchers.IO){
+   ProjectLists(PhotoProjectStore.load(context),VideoProjectStore.load(context),AudioProjectStore.load(context),loadRecentExports(context))
+  }
+  projects=stored.photos
+  videoProjects=stored.videos
+  audioProjects=stored.audio
+  exports=stored.exports
  }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
   TextButton(onClick=onBack){Text("← Início")}
@@ -721,6 +734,17 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
      Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
      Text("Vídeo • "+project.sourceUris.size+" clipes • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
      Text("Toque para reabrir a edição",color=Color(0xFFB7A4FF),fontSize=11.sp)
+    }
+   }
+  }
+  Text("PROJETOS DE ÁUDIO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  if(audioProjects.isEmpty())Text("Ainda não há projetos de áudio salvos.",color=Color(0xFFB7C2D6),fontSize=13.sp)
+  audioProjects.forEach{project->
+   Card(onClick={onOpenAudioProject(project)},colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(14.dp)){
+    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+     Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
+     Text("Áudio • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
+     Text("Toque para reabrir o perfil de som",color=Color(0xFFB7A4FF),fontSize=11.sp)
     }
    }
   }
