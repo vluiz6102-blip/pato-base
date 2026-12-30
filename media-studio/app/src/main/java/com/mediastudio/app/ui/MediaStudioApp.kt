@@ -539,15 +539,17 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  val scope=rememberCoroutineScope()
  val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
  val noiseGate=remember(context,uri){NoiseGateAudioProcessor()}
+ val spatialProcessor=remember(context,uri){StereoImmersiveAudioProcessor()}
  var noiseReduction by remember(playerKey(uri,project?.id)){mutableFloatStateOf(project?.noiseReduction ?: 0f)}
  LaunchedEffect(noiseGate,noiseReduction){noiseGate.setStrength(noiseReduction)}
+ LaunchedEffect(spatialProcessor,surround){spatialProcessor.setStrength(surround)}
  val renderersFactory=remember(context,noiseGate){
   object:DefaultRenderersFactory(context){
    override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioTrackPlaybackParams:Boolean):AudioSink{
     return DefaultAudioSink.Builder(context)
      .setEnableFloatOutput(enableFloatOutput)
      .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-     .setAudioProcessors(arrayOf(noiseGate))
+     .setAudioProcessors(arrayOf(noiseGate,spatialProcessor))
      .build()
    }
   }
@@ -607,7 +609,7 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
   }
   Text("AJUSTE FINO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
   AudioControl("Graves dinâmicos",bass){bass=it;profile="Personalizado"}
-  AudioControl("Espacialização virtual",surround){surround=it;profile="Personalizado"}
+  AudioControl("Espacialização imersiva estéreo",surround){surround=it;profile="Personalizado"}
   AudioControl("Realce de clareza",clarity){clarity=it;profile="Personalizado"}
   AudioControl("Controle dinâmico",dynamicRange){dynamicRange=it;profile="Personalizado"}
   AudioControl("Redução de ruído ambiente",noiseReduction){noiseReduction=it}
@@ -642,10 +644,11 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
     val source=uri
     if(source!=null){
      val file=File(context.cacheDir,"media_studio_audio_gate_"+System.currentTimeMillis()+".m4a")
-     val processor=NoiseGateAudioProcessor().apply{setStrength(noiseReduction)}
+     val gateProcessor=NoiseGateAudioProcessor().apply{setStrength(noiseReduction)}
+     val spatialExportProcessor=StereoImmersiveAudioProcessor().apply{setStrength(surround)}
      try{
       val edited=EditedMediaItem.Builder(MediaItem.fromUri(source))
-       .setEffects(Effects(listOf(processor),emptyList()))
+       .setEffects(Effects(listOf(gateProcessor,spatialExportProcessor),emptyList()))
        .build()
       val listener=object:Transformer.Listener{
        override fun onCompleted(composition:Composition,result:ExportResult){
@@ -688,7 +691,7 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
   }
   Text("A exportação M4A aplica o gate PCM. EQ e espacialização são efeitos de reprodução do aparelho e não são incorporados ao arquivo nesta versão.",color=Color(0xFF8997AE),fontSize=11.sp)
   Text(if(effectStatus.isNotBlank())effectStatus else effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
-  Text("A espacialização depende do efeito suportado pelo aparelho e funciona melhor com fones. Não transforma estéreo em áudio multicanal real.",color=Color(0xFF8997AE),fontSize=11.sp)
+  Text("O motor próprio amplia o campo estéreo por processamento Mid/Side e mantém graves mais centralizados. Ele não cria canais de altura ou multicanal discreto; arquivos mono não recebem esse efeito.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
 }
 @Composable private fun AudioControl(label:String,value:Float,onChange:(Float)->Unit){
