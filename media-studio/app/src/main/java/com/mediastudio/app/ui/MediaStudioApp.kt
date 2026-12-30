@@ -656,7 +656,7 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)) {
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
      Text("AI PHOTO ENHANCE",color=Color(0xFFB7A4FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
-     Text("Super-resolução x4 no próprio celular. Na primeira utilização, o modelo é baixado; depois pode funcionar offline.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+     Text("Modelo neural x4 processado em blocos no próprio celular. A saída é limitada a 4096 px no lado maior para controlar memória. Na primeira utilização, o modelo é baixado; depois pode funcionar offline.",color=Color(0xFFB7C2D6),fontSize=12.sp)
      Button(onClick={
       val input=result ?: source
       if(input!=null && !busy) {
