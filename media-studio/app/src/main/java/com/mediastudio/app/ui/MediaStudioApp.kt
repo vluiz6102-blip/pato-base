@@ -539,8 +539,20 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  var effectStatus by remember(player){mutableStateOf("")}
  var currentAudioProject by remember(uri,project?.id){mutableStateOf(project)}
  var savingAudioProject by remember{mutableStateOf(false)}
+ var audioExporting by remember(uri){mutableStateOf(false)}
+ var audioExportProgress by remember(uri){mutableIntStateOf(0)}
+ var audioExportTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
+ var audioExportFile by remember(uri){mutableStateOf<File?>(null)}
  LaunchedEffect(player){val p=player?:return@LaunchedEffect;while(isActive){position=p.currentPosition.coerceAtLeast(0L);duration=p.duration.takeIf{it>0}?:0L;playing=p.isPlaying;delay(250)}}
  LaunchedEffect(effects,bass,surround,clarity,dynamicRange){effects?.applyControls(bass,surround,clarity,dynamicRange)}
+ LaunchedEffect(audioExporting,audioExportTransformer){
+  while(audioExporting){
+   val holder=ProgressHolder()
+   val state=audioExportTransformer?.getProgress(holder)?:return@LaunchedEffect
+   if(state==Transformer.PROGRESS_STATE_AVAILABLE)audioExportProgress=holder.progress
+   delay(400)
+  }
+ }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
   Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("AUDIO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir áudio")}}
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(22.dp),modifier=Modifier.fillMaxWidth()){
@@ -585,6 +597,66 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
   },enabled=uri!=null && !savingAudioProject,modifier=Modifier.fillMaxWidth()){
    Text(if(savingAudioProject)"Salvando projeto..." else "Salvar projeto de áudio")
   }
+  if(audioExporting){
+   LinearProgressIndicator(progress=audioExportProgress/100f,modifier=Modifier.fillMaxWidth())
+   Text("Exportando M4A: $audioExportProgress%",color=Color(0xFFB7A4FF),fontSize=12.sp)
+   OutlinedButton(onClick={
+    audioExportTransformer?.cancel()
+    audioExportFile?.delete()
+    audioExportTransformer=null
+    audioExporting=false
+    effectStatus="Exportação de áudio cancelada."
+   },modifier=Modifier.fillMaxWidth()){Text("Cancelar exportação")}
+  }else{
+   Button(onClick={
+    val source=uri
+    if(source!=null){
+     val file=File(context.cacheDir,"media_studio_audio_gate_"+System.currentTimeMillis()+".m4a")
+     val processor=NoiseGateAudioProcessor().apply{setStrength(noiseReduction)}
+     try{
+      val edited=EditedMediaItem.Builder(MediaItem.fromUri(source))
+       .setEffects(Effects(listOf(processor),emptyList()))
+       .build()
+      val listener=object:Transformer.Listener{
+       override fun onCompleted(composition:Composition,result:ExportResult){
+        scope.launch{
+         val saved=withContext(Dispatchers.IO){copyToolOutputToMediaStore(context,file,true)}
+         file.delete()
+         audioExportTransformer=null
+         audioExportFile=null
+         audioExporting=false
+         audioExportProgress=100
+         effectStatus=if(saved)"Faixa tratada salva em Music/MediaStudio." else "Processamento concluído, mas não foi possível salvar o M4A."
+        }
+       }
+       override fun onError(composition:Composition,result:ExportResult,exception:ExportException){
+        file.delete()
+        audioExportTransformer=null
+        audioExportFile=null
+        audioExporting=false
+        effectStatus="Falha ao exportar áudio: "+(exception.message?:"formato não suportado.")
+       }
+      }
+      val worker=Transformer.Builder(context)
+       .setAudioMimeType(MimeTypes.AUDIO_AAC)
+       .addListener(listener)
+       .build()
+      audioExportFile=file
+      audioExportProgress=0
+      audioExportTransformer=worker
+      audioExporting=true
+      worker.start(edited,file.absolutePath)
+     }catch(e:Exception){
+      file.delete()
+      audioExporting=false
+      effectStatus="Não foi possível iniciar a exportação: "+(e.message?:"erro desconhecido.")
+     }
+    }
+   },enabled=uri!=null && !audioExporting,modifier=Modifier.fillMaxWidth()){
+    Text("Exportar áudio com redução de ruído")
+   }
+  }
+  Text("A exportação M4A aplica o gate PCM. EQ e espacialização são efeitos de reprodução do aparelho e não são incorporados ao arquivo nesta versão.",color=Color(0xFF8997AE),fontSize=11.sp)
   Text(if(effectStatus.isNotBlank())effectStatus else effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
   Text("A espacialização depende do efeito suportado pelo aparelho e funciona melhor com fones. Não transforma estéreo em áudio multicanal real.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
