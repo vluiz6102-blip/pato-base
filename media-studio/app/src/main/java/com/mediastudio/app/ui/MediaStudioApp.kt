@@ -654,17 +654,62 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
  return list.sortedByDescending{it.timestamp}.take(30)
 }
 
+private data class PhotoAdjustments(
+ val brightness:Float=0f,
+ val contrast:Float=1f,
+ val saturation:Float=1f,
+ val temperature:Float=0f,
+ val tint:Float=0f
+)
+
 @Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,project:SavedPhotoProject?,onPick:()->Unit,onBack:()->Unit) {
  val ctx=LocalContext.current
  val scope=rememberCoroutineScope()
  var source by remember(uri){mutableStateOf<Bitmap?>(null)}
- var brightness by remember(uri,project?.id){mutableFloatStateOf(project?.brightness ?: 0f)}
- var contrast by remember(uri,project?.id){mutableFloatStateOf(project?.contrast ?: 1f)}
- var saturation by remember(uri,project?.id){mutableFloatStateOf(project?.saturation ?: 1f)}
- var temperature by remember(uri,project?.id){mutableFloatStateOf(project?.temperature ?: 0f)}
- var tint by remember(uri,project?.id){mutableFloatStateOf(project?.tint ?: 0f)}
+ var edits by remember(uri,project?.id){
+  mutableStateOf(PhotoAdjustments(
+   brightness=project?.brightness ?: 0f,
+   contrast=project?.contrast ?: 1f,
+   saturation=project?.saturation ?: 1f,
+   temperature=project?.temperature ?: 0f,
+   tint=project?.tint ?: 0f
+  ))
+ }
+ val brightness=edits.brightness
+ val contrast=edits.contrast
+ val saturation=edits.saturation
+ val temperature=edits.temperature
+ val tint=edits.tint
+ val undoStack=remember(uri,project?.id){mutableStateListOf<PhotoAdjustments>()}
+ val redoStack=remember(uri,project?.id){mutableStateListOf<PhotoAdjustments>()}
  var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
  var currentProject by remember(uri,project?.id){mutableStateOf(project)}
+ fun applyEdits(next:PhotoAdjustments){
+  if(next!=edits){
+   undoStack.add(edits)
+   if(undoStack.size>40)undoStack.removeAt(0)
+   redoStack.clear()
+   edits=next
+   aiResult=null
+   showOriginal=false
+  }
+ }
+ fun undoEdit(){
+  if(undoStack.isNotEmpty()){
+   redoStack.add(edits)
+   edits=undoStack.removeAt(undoStack.lastIndex)
+   aiResult=null
+   showOriginal=false
+  }
+ }
+ fun redoEdit(){
+  if(redoStack.isNotEmpty()){
+   undoStack.add(edits)
+   edits=redoStack.removeAt(redoStack.lastIndex)
+   aiResult=null
+   showOriginal=false
+  }
+ }
  var savingProject by remember{mutableStateOf(false)}
  var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
  var status by remember(uri){mutableStateOf("")}
@@ -717,11 +762,15 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
     TextButton(onClick={showOriginal=!showOriginal}){Text(if(showOriginal)"Ver edição" else "Comparar original")}
    }
    Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
-   Adjust("Brilho",brightness,-0.5f..0.5f){brightness=it;aiResult=null;showOriginal=false}
-   Adjust("Contraste",contrast,0.5f..1.8f){contrast=it;aiResult=null;showOriginal=false}
-   Adjust("Saturação",saturation,0f..2f){saturation=it;aiResult=null;showOriginal=false}
-   Adjust("Temperatura",temperature,-1f..1f){temperature=it;aiResult=null;showOriginal=false}
-   Adjust("Matiz",tint,-1f..1f){tint=it;aiResult=null;showOriginal=false}
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    OutlinedButton(onClick={undoEdit()},enabled=undoStack.isNotEmpty() && !busy,modifier=Modifier.weight(1f)){Text("Desfazer")}
+    OutlinedButton(onClick={redoEdit()},enabled=redoStack.isNotEmpty() && !busy,modifier=Modifier.weight(1f)){Text("Refazer")}
+   }
+   Adjust("Brilho",brightness,-0.5f..0.5f){applyEdits(edits.copy(brightness=it))}
+   Adjust("Contraste",contrast,0.5f..1.8f){applyEdits(edits.copy(contrast=it))}
+   Adjust("Saturação",saturation,0f..2f){applyEdits(edits.copy(saturation=it))}
+   Adjust("Temperatura",temperature,-1f..1f){applyEdits(edits.copy(temperature=it))}
+   Adjust("Matiz",tint,-1f..1f){applyEdits(edits.copy(tint=it))}
 
    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)) {
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -768,8 +817,7 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
    }
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
     OutlinedButton(onClick={
-     brightness=0f;contrast=1f;saturation=1f;temperature=0f;tint=0f
-     aiResult=null;showOriginal=false;status=""
+     applyEdits(PhotoAdjustments());showOriginal=false;status=""
     },enabled=!busy && !exporting,modifier=Modifier.weight(1f)){Text("Redefinir")}
     Button(onClick={
      val bitmapToSave=finalBitmap
