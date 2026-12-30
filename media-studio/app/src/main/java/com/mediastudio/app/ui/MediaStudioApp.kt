@@ -246,7 +246,7 @@ fun MediaStudioApp() {
       val worker=Transformer.Builder(context).addListener(listener).build()
       activeTransformer=worker;exporting=true;worker.start(composition,file.absolutePath)
      }catch(e:Exception){exporting=false;status="Não foi possível iniciar a junção: "+(e.message?:"erro desconhecido")}
-    },enabled=orderedClips.size>1 && !exporting,modifier=Modifier.fillMaxWidth()){Text("Juntar e exportar MP4")}
+    },enabled=orderedClips.size>1 && !exporting && !aiVideoRunning,modifier=Modifier.fillMaxWidth()){Text("Juntar e exportar MP4")}
    }
    Button(onClick={
     if(orderedClips.isNotEmpty() && !savingVideoProject){
@@ -262,7 +262,7 @@ fun MediaStudioApp() {
       finally{savingVideoProject=false}
      }
     }
-   },enabled=orderedClips.isNotEmpty() && !exporting && !savingVideoProject,modifier=Modifier.fillMaxWidth()){
+   },enabled=orderedClips.isNotEmpty() && !exporting && !aiVideoRunning && !savingVideoProject,modifier=Modifier.fillMaxWidth()){
     Text(if(savingVideoProject)"Salvando projeto..." else "Salvar projeto de vídeo")
    }
    Text("CORTAR E EXPORTAR",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
@@ -308,10 +308,11 @@ fun MediaStudioApp() {
         aiVideoJob=scope.launch{
          var prepared:OfflineVideoEnhancer.PreparedExport?=null
          try{
-          prepared=OfflineVideoEnhancer.prepare(context,source,trimStart,trimEnd){percent,message->
+          val preparedExport=OfflineVideoEnhancer.prepare(context,source,trimStart,trimEnd){percent,message->
            withContext(Dispatchers.Main){aiVideoProgress=percent;aiVideoStatus=message}
           }
-          aiVideoPrepared=prepared
+          prepared=preparedExport
+          aiVideoPrepared=preparedExport
           val file=File(context.cacheDir,"media_studio_ai_video_"+System.currentTimeMillis()+".mp4")
           aiVideoOutput=file
           val listener=object:Transformer.Listener{
@@ -319,7 +320,7 @@ fun MediaStudioApp() {
             scope.launch{
              val saved=withContext(Dispatchers.IO){exportVideoToMediaStore(context,file)}
              file.delete()
-             prepared?.close()
+             preparedExport.close()
              aiVideoPrepared=null
              aiVideoTransformer=null
              aiVideoRunning=false
@@ -329,7 +330,7 @@ fun MediaStudioApp() {
            }
            override fun onError(composition:Composition,result:ExportResult,exception:ExportException){
             file.delete()
-            prepared?.close()
+            preparedExport.close()
             aiVideoPrepared=null
             aiVideoTransformer=null
             aiVideoRunning=false
@@ -339,7 +340,7 @@ fun MediaStudioApp() {
           val worker=Transformer.Builder(context).addListener(listener).build()
           aiVideoTransformer=worker
           aiVideoStatus="Codificando vídeo aprimorado..."
-          worker.start(prepared.composition,file.absolutePath)
+          worker.start(preparedExport.composition,file.absolutePath)
          }catch(e:CancellationException){
           prepared?.close()
           aiVideoPrepared=null
@@ -432,7 +433,7 @@ fun MediaStudioApp() {
        worker.start(edited,file.absolutePath)
       }catch(e:Exception){exporting=false;status="Não foi possível iniciar: "+(e.message?:"erro desconhecido")}
      }
-    },enabled=durationMs>1000L && endMs>startMs && !exporting,modifier=Modifier.fillMaxWidth()){Text("Exportar trecho em MP4")}
+    },enabled=durationMs>1000L && endMs>startMs && !exporting && !aiVideoRunning,modifier=Modifier.fillMaxWidth()){Text("Exportar trecho em MP4")}
    }
    Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
    Text("A exportação cria um novo MP4 e preserva o arquivo original. O tempo depende da resolução, do codec e do processador do celular.",color=Color(0xFF8997AE),fontSize=11.sp)
