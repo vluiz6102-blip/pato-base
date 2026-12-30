@@ -154,6 +154,7 @@ fun MediaStudioApp() {
 @Composable private fun VideoLab(modifier:Modifier,uri:android.net.Uri?,clips:List<android.net.Uri>,project:SavedVideoProject?,onPick:()->Unit,onPickMultiple:()->Unit,onBack:()->Unit){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
+ val deviceProfile= remember(context){readDeviceProfile(context)}
  var durationMs by remember(uri){mutableLongStateOf(0L)}
  var startMs by remember(uri,project?.id){mutableFloatStateOf(project?.startMs?.toFloat() ?: 0f)}
  var endMs by remember(uri,project?.id){mutableFloatStateOf(project?.endMs?.toFloat() ?: 0f)}
@@ -374,6 +375,18 @@ fun MediaStudioApp() {
     listOf(0,90,180,270).forEach{degrees->FilterChip(selected=videoRotation==degrees,onClick={videoRotation=degrees},enabled=!exporting,label={Text("$degrees°")})}
    }
    OutlinedTextField(value=overlayText,onValueChange={overlayText=it.take(80)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Texto sobre o vídeo")},placeholder={Text("Adicione um título ou legenda")},enabled=!exporting)
+   OutlinedButton(onClick={
+    if(deviceProfile.thermal=="Alto" || deviceProfile.thermal=="Crítico" || deviceProfile.thermal=="Emergência"){
+     outputHeight=720;outputFps=24
+    }else when(deviceProfile.tier){
+     "Ultra"->{outputHeight=1440;outputFps=30}
+     "Premium"->{outputHeight=1080;outputFps=30}
+     "Standard"->{outputHeight=720;outputFps=30}
+     else->{outputHeight=480;outputFps=24}
+    }
+   },enabled=!exporting && !aiVideoRunning,modifier=Modifier.fillMaxWidth()){
+    Text("Otimizar exportação com Smart Engine")
+   }
    Text("RESOLUÇÃO DE SAÍDA",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
     listOf(0 to "Original",480 to "480p",720 to "720p",1080 to "1080p",1440 to "1440p",2160 to "4K").forEach{(height,label)->
