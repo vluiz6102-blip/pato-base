@@ -539,10 +539,10 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
   }
  }
 }
-private data class ExportEntry(val name:String,val kind:String,val date:String)
+private data class ExportEntry(val name:String,val kind:String,val date:String,val timestamp:Long)
 private fun loadRecentExports(context:Context):List<ExportEntry>{
  val list=mutableListOf<ExportEntry>()
- val collections=listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Imagem",MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Vídeo")
+ val collections=listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Imagem",MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Vídeo",MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Áudio")
  for((collection,kind) in collections){
   try{
    val projection=arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,MediaStore.MediaColumns.DATE_ADDED,MediaStore.MediaColumns.RELATIVE_PATH)
@@ -553,12 +553,12 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
     while(cursor.moveToNext()){
      val name=cursor.getString(nameIdx)?:continue
      val date=Date(cursor.getLong(dateIdx)*1000L)
-     list.add(ExportEntry(name,kind,SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(date)))
+     list.add(ExportEntry(name,kind,SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(date),cursor.getLong(dateIdx)))
     }
    }
   }catch(_:Exception){}
  }
- return list.sortedByDescending{it.date}.take(30)
+ return list.sortedByDescending{it.timestamp}.take(30)
 }
 
 @Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
