@@ -540,16 +540,18 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
  val noiseGate=remember(context,uri){NoiseGateAudioProcessor()}
  val spatialProcessor=remember(context,uri){StereoImmersiveAudioProcessor()}
+ val compressorProcessor=remember(context,uri){DynamicCompressorAudioProcessor()}
  var noiseReduction by remember(playerKey(uri,project?.id)){mutableFloatStateOf(project?.noiseReduction ?: 0f)}
  LaunchedEffect(noiseGate,noiseReduction){noiseGate.setStrength(noiseReduction)}
  LaunchedEffect(spatialProcessor,surround){spatialProcessor.setStrength(surround)}
+ LaunchedEffect(compressorProcessor,dynamicRange){compressorProcessor.setStrength(dynamicRange)}
  val renderersFactory=remember(context,noiseGate){
   object:DefaultRenderersFactory(context){
    override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioTrackPlaybackParams:Boolean):AudioSink{
     return DefaultAudioSink.Builder(context)
      .setEnableFloatOutput(enableFloatOutput)
      .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-     .setAudioProcessors(arrayOf(noiseGate,spatialProcessor))
+     .setAudioProcessors(arrayOf(noiseGate,spatialProcessor,compressorProcessor))
      .build()
    }
   }
@@ -646,9 +648,10 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
      val file=File(context.cacheDir,"media_studio_audio_gate_"+System.currentTimeMillis()+".m4a")
      val gateProcessor=NoiseGateAudioProcessor().apply{setStrength(noiseReduction)}
      val spatialExportProcessor=StereoImmersiveAudioProcessor().apply{setStrength(surround)}
+     val compressorExportProcessor=DynamicCompressorAudioProcessor().apply{setStrength(dynamicRange)}
      try{
       val edited=EditedMediaItem.Builder(MediaItem.fromUri(source))
-       .setEffects(Effects(listOf(gateProcessor,spatialExportProcessor),emptyList()))
+       .setEffects(Effects(listOf(gateProcessor,spatialExportProcessor,compressorExportProcessor),emptyList()))
        .build()
       val listener=object:Transformer.Listener{
        override fun onCompleted(composition:Composition,result:ExportResult){
@@ -689,7 +692,7 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
     Text("Exportar áudio com redução de ruído")
    }
   }
-  Text("A exportação M4A aplica o gate PCM. EQ e espacialização são efeitos de reprodução do aparelho e não são incorporados ao arquivo nesta versão.",color=Color(0xFF8997AE),fontSize=11.sp)
+  Text("A exportação M4A incorpora gate, espacialização estéreo e compressão dinâmica. Equalização e efeitos nativos do Android continuam apenas na reprodução.",color=Color(0xFF8997AE),fontSize=11.sp)
   Text(if(effectStatus.isNotBlank())effectStatus else effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
   Text("O motor próprio amplia o campo estéreo por processamento Mid/Side e mantém graves mais centralizados. Ele não cria canais de altura ou multicanal discreto; arquivos mono não recebem esse efeito.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
