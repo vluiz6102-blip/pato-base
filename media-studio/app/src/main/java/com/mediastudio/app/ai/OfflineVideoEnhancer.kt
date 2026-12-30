@@ -43,6 +43,7 @@ object OfflineVideoEnhancer {
         uri: Uri,
         startMs: Long,
         endMs: Long,
+        maxOutputEdge: Int = 1920,
         onProgress: suspend (Int, String) -> Unit
     ): PreparedExport = withContext(Dispatchers.IO) {
         val safeStart = startMs.coerceAtLeast(0L)
@@ -65,7 +66,7 @@ object OfflineVideoEnhancer {
                 val frameItems = ArrayList<EditedMediaItem>(frameCount)
 
                 onProgress(5, "Carregando o modelo de IA...")
-                OfflinePhotoEnhancer.open(context, 2048).use { engine ->
+                OfflinePhotoEnhancer.open(context, maxOutputEdge.coerceIn(1280, 3840)).use { engine ->
                     for (index in 0 until frameCount) {
                         coroutineContext.ensureActive()
                         val timeUs = (safeStart + index * FRAME_DURATION_MS) * 1_000L
