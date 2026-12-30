@@ -5,6 +5,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.exp
 
 /**
  * Lightweight linked-channel noise gate for PCM playback.
@@ -47,8 +48,9 @@ class NoiseGateAudioProcessor : BaseAudioProcessor() {
         val output = replaceOutputBuffer(inputBytes)
         val threshold = 0.0005f + strength * strength * 0.045f
         val floorGain = 0.12f + (1f - strength) * 0.38f
-        val attack = 0.24f
-        val release = 0.018f
+        val sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(1)
+        val attack = (1.0 - exp(-1.0 / (sampleRate * 0.006))).toFloat()
+        val release = (1.0 - exp(-1.0 / (sampleRate * 0.085))).toFloat()
         val frame = FloatArray(channels)
 
         repeat(frameCount) {
