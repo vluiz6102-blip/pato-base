@@ -596,7 +596,13 @@ private class AudioEffects(sessionId:Int){
 }
 @Composable private fun SmartEngine(modifier:Modifier,onBack:()->Unit){
  val context=LocalContext.current
- val info= remember{readDeviceProfile(context)}
+ var info by remember{mutableStateOf(readDeviceProfile(context))}
+ DisposableEffect(context){
+  val power=context.getSystemService(Context.POWER_SERVICE) as PowerManager
+  val listener=PowerManager.OnThermalStatusChangedListener{info=readDeviceProfile(context)}
+  if(Build.VERSION.SDK_INT>=29)power.addThermalStatusListener(context.mainExecutor,listener)
+  onDispose{if(Build.VERSION.SDK_INT>=29)power.removeThermalStatusListener(listener)}
+ }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
   TextButton(onClick=onBack){Text("← Início")}
   Text("SMART ENGINE",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)
@@ -609,7 +615,7 @@ private class AudioEffects(sessionId:Int){
   }
   Text("HARDWARE DETECTADO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
   DeviceInfoRow("Processador",info.soc);DeviceInfoRow("Arquitetura",info.abi);DeviceInfoRow("Núcleos lógicos",info.cores.toString());DeviceInfoRow("Memória RAM",info.ram);DeviceInfoRow("Tela",info.refresh);DeviceInfoRow("Estado térmico",info.thermal)
-  Text("Esta leitura é informativa. A adaptação automática da carga de renderização será integrada nas próximas etapas.",color=Color(0xFF8997AE),fontSize=11.sp)
+  Text("O estado térmico é atualizado pelo Android enquanto esta tela está aberta. O perfil recomenda uma carga inicial, e os próximos módulos usam limites de memória para proteger o processamento.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
 }
 private data class DeviceProfile(val tier:String,val recommendation:String,val soc:String,val abi:String,val cores:Int,val ram:String,val refresh:String,val thermal:String)
