@@ -200,6 +200,18 @@ fun MediaStudioApp() {
    setMediaItem(MediaItem.fromUri(uri));prepare()
   }
  }
+ val currentVideoResources by rememberUpdatedState(
+  listOfNotNull(activeTransformer,aiVideoTransformer,outputFile,aiVideoOutput,aiVideoPrepared)
+ )
+ DisposableEffect(Unit){
+  onDispose{
+   activeTransformer?.cancel()
+   aiVideoTransformer?.cancel()
+   outputFile?.delete()
+   aiVideoOutput?.delete()
+   aiVideoPrepared?.close()
+  }
+ }
  DisposableEffect(player){onDispose{player?.release()}}
  LaunchedEffect(exporting,activeTransformer){
   while(exporting){
@@ -222,7 +234,7 @@ fun MediaStudioApp() {
    TextButton(onClick=onBack){Text("← Voltar")}
    Text("VIDEO LAB",color=Color.White,fontWeight=FontWeight.Bold)
    Spacer(Modifier.weight(1f))
-   TextButton(onClick=onPick){Text("Abrir vídeo")}
+   TextButton(onClick=onPick,enabled=!exporting && !aiVideoRunning){Text("Abrir vídeo")}
   }
   if(uri==null || player==null){
    Box(Modifier.fillMaxWidth().height(280.dp),contentAlignment=Alignment.Center){
@@ -231,17 +243,17 @@ fun MediaStudioApp() {
   }else{
    AndroidView(factory={vc->PlayerView(vc).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(220.dp))
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    OutlinedButton(onClick=onPick,modifier=Modifier.weight(1f)){Text("Abrir um vídeo")}
-    OutlinedButton(onClick=onPickMultiple,modifier=Modifier.weight(1f)){Text("Selecionar vários")}
+    OutlinedButton(onClick=onPick,enabled=!exporting && !aiVideoRunning,modifier=Modifier.weight(1f)){Text("Abrir um vídeo")}
+    OutlinedButton(onClick=onPickMultiple,enabled=!exporting && !aiVideoRunning,modifier=Modifier.weight(1f)){Text("Selecionar vários")}
    }
    if(orderedClips.size>1){
     Text("JUNTAR VÍDEOS • ${orderedClips.size} clipes",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
     orderedClips.forEachIndexed{index,clip->
      Row(Modifier.fillMaxWidth().background(Color(0xFF151D2D),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
       Text("${index+1}. ${clip.lastPathSegment ?: "Vídeo"}",color=Color.White,fontSize=12.sp,modifier=Modifier.weight(1f),maxLines=1)
-      TextButton(onClick={if(index>0)orderedClips=orderedClips.toMutableList().also{val item=it.removeAt(index);it.add(index-1,item)}},enabled=index>0 && !exporting){Text("↑")}
-      TextButton(onClick={if(index<orderedClips.lastIndex)orderedClips=orderedClips.toMutableList().also{val item=it.removeAt(index);it.add(index+1,item)}},enabled=index<orderedClips.lastIndex && !exporting){Text("↓")}
-      TextButton(onClick={orderedClips=orderedClips.filterIndexed{idx,_->idx!=index}},enabled=!exporting){Text("×")}
+      TextButton(onClick={if(index>0)orderedClips=orderedClips.toMutableList().also{val item=it.removeAt(index);it.add(index-1,item)}},enabled=index>0 && !exporting && !aiVideoRunning){Text("↑")}
+      TextButton(onClick={if(index<orderedClips.lastIndex)orderedClips=orderedClips.toMutableList().also{val item=it.removeAt(index);it.add(index+1,item)}},enabled=index<orderedClips.lastIndex && !exporting && !aiVideoRunning){Text("↓")}
+      TextButton(onClick={orderedClips=orderedClips.filterIndexed{idx,_->idx!=index}},enabled=!exporting && !aiVideoRunning){Text("×")}
      }
     }
     Button(onClick={
@@ -283,7 +295,7 @@ fun MediaStudioApp() {
    Slider(value=startMs.coerceIn(0f,(durationMs-1000L).coerceAtLeast(0L).toFloat()),onValueChange={v->
     startMs=v.coerceAtMost((durationMs-1000L).coerceAtLeast(0L).toFloat())
     if(endMs<startMs+1000f)endMs=(startMs+1000f).coerceAtMost(durationMs.toFloat())
-   },valueRange=0f..(durationMs-1000L).coerceAtLeast(0L).toFloat().coerceAtLeast(1f),enabled=durationMs>1000L && !exporting)
+   },valueRange=0f..(durationMs-1000L).coerceAtLeast(0L).toFloat().coerceAtLeast(1f),enabled=durationMs>1000L && !exporting && !aiVideoRunning)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={startMs=player.currentPosition.coerceAtMost((durationMs-1000L).coerceAtLeast(0L)).toFloat()},enabled=durationMs>1000L && !exporting){Text("Marcar início atual")}}
    Text("Fim: "+formatAudioTime(endMs.toLong()),color=Color.White,fontSize=13.sp)
    val endMin=(startMs+1000f).coerceAtMost(durationMs.toFloat()).coerceAtLeast(0f)
@@ -399,9 +411,9 @@ fun MediaStudioApp() {
    }
    Text("ROTAÇÃO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-    listOf(0,90,180,270).forEach{degrees->FilterChip(selected=videoRotation==degrees,onClick={videoRotation=degrees},enabled=!exporting,label={Text("$degrees°")})}
+    listOf(0,90,180,270).forEach{degrees->FilterChip(selected=videoRotation==degrees,onClick={videoRotation=degrees},enabled=!exporting && !aiVideoRunning,label={Text("$degrees°")})}
    }
-   OutlinedTextField(value=overlayText,onValueChange={overlayText=it.take(80)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Texto sobre o vídeo")},placeholder={Text("Adicione um título ou legenda")},enabled=!exporting)
+   OutlinedTextField(value=overlayText,onValueChange={overlayText=it.take(80)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Texto sobre o vídeo")},placeholder={Text("Adicione um título ou legenda")},enabled=!exporting && !aiVideoRunning)
    OutlinedButton(onClick={
     if(deviceProfile.thermal=="Alto" || deviceProfile.thermal=="Crítico" || deviceProfile.thermal=="Emergência"){
      outputHeight=720;outputFps=24
@@ -417,15 +429,15 @@ fun MediaStudioApp() {
    Text("RESOLUÇÃO DE SAÍDA",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
     listOf(0 to "Original",480 to "480p",720 to "720p",1080 to "1080p",1440 to "1440p",2160 to "4K").forEach{(height,label)->
-     FilterChip(selected=outputHeight==height,onClick={outputHeight=height},enabled=!exporting,label={Text(label,fontSize=11.sp)})
+     FilterChip(selected=outputHeight==height,onClick={outputHeight=height},enabled=!exporting && !aiVideoRunning,label={Text(label,fontSize=11.sp)})
     }
    }
    Text("LIMITE DE QUADROS POR SEGUNDO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    listOf(24,30,60).forEach{fps->FilterChip(selected=outputFps==fps,onClick={outputFps=fps},enabled=!exporting,label={Text("$fps FPS")})}
+    listOf(24,30,60).forEach{fps->FilterChip(selected=outputFps==fps,onClick={outputFps=fps},enabled=!exporting && !aiVideoRunning,label={Text("$fps FPS")})}
    }
    Row(verticalAlignment=Alignment.CenterVertically){
-    Checkbox(checked=muteAudio,onCheckedChange={muteAudio=it},enabled=!exporting)
+    Checkbox(checked=muteAudio,onCheckedChange={muteAudio=it},enabled=!exporting && !aiVideoRunning)
     Text("Remover áudio original",color=Color.White,fontSize=13.sp)
    }
    if(exporting){
@@ -1272,25 +1284,25 @@ private data class PhotoAdjustments(
    }
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
     Text(if(showOriginal)"Original" else if(aiResult!=null)"IA x4 aplicada" else "Prévia editada",color=Color(0xFFB7A4FF),fontSize=12.sp,fontWeight=FontWeight.SemiBold)
-    TextButton(onClick={showOriginal=!showOriginal},enabled=!busy){Text(if(showOriginal)"Ver edição" else "Comparar original")}
+    TextButton(onClick={showOriginal=!showOriginal},enabled=!busy && !exporting){Text(if(showOriginal)"Ver edição" else "Comparar original")}
    }
    Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    OutlinedButton(onClick={undoEdit()},enabled=undoStack.isNotEmpty() && !busy,modifier=Modifier.weight(1f)){Text("Desfazer")}
-    OutlinedButton(onClick={redoEdit()},enabled=redoStack.isNotEmpty() && !busy,modifier=Modifier.weight(1f)){Text("Refazer")}
+    OutlinedButton(onClick={undoEdit()},enabled=undoStack.isNotEmpty() && !busy && !exporting,modifier=Modifier.weight(1f)){Text("Desfazer")}
+    OutlinedButton(onClick={redoEdit()},enabled=redoStack.isNotEmpty() && !busy && !exporting,modifier=Modifier.weight(1f)){Text("Refazer")}
    }
-   Adjust("Brilho",brightness,-0.5f..0.5f,enabled=!busy){applyEdits(edits.copy(brightness=it))}
-   Adjust("Contraste",contrast,0.5f..1.8f,enabled=!busy){applyEdits(edits.copy(contrast=it))}
-   Adjust("Saturação",saturation,0f..2f,enabled=!busy){applyEdits(edits.copy(saturation=it))}
-   Adjust("Temperatura",temperature,-1f..1f,enabled=!busy){applyEdits(edits.copy(temperature=it))}
-   Adjust("Matiz",tint,-1f..1f,enabled=!busy){applyEdits(edits.copy(tint=it))}
+   Adjust("Brilho",brightness,-0.5f..0.5f,enabled=!busy && !exporting){applyEdits(edits.copy(brightness=it))}
+   Adjust("Contraste",contrast,0.5f..1.8f,enabled=!busy && !exporting){applyEdits(edits.copy(contrast=it))}
+   Adjust("Saturação",saturation,0f..2f,enabled=!busy && !exporting){applyEdits(edits.copy(saturation=it))}
+   Adjust("Temperatura",temperature,-1f..1f,enabled=!busy && !exporting){applyEdits(edits.copy(temperature=it))}
+   Adjust("Matiz",tint,-1f..1f,enabled=!busy && !exporting){applyEdits(edits.copy(tint=it))}
    Text("RECORTE",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-    listOf(0f to "Original",1f to "1:1",1.3333334f to "4:3",1.7777778f to "16:9").forEach{(ratio,label)->FilterChip(selected=if(ratio==0f)edits.cropRatio==0f else kotlin.math.abs(edits.cropRatio-ratio)<0.01f,onClick={applyEdits(edits.copy(cropRatio=ratio),invalidateAi=false)},enabled=!busy,label={Text(label)})}
+    listOf(0f to "Original",1f to "1:1",1.3333334f to "4:3",1.7777778f to "16:9").forEach{(ratio,label)->FilterChip(selected=if(ratio==0f)edits.cropRatio==0f else kotlin.math.abs(edits.cropRatio-ratio)<0.01f,onClick={applyEdits(edits.copy(cropRatio=ratio),invalidateAi=false)},enabled=!busy && !exporting,label={Text(label)})}
    }
    Text("ROTAÇÃO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-    listOf(0,90,180,270).forEach{degrees->FilterChip(selected=edits.rotationDegrees==degrees,onClick={applyEdits(edits.copy(rotationDegrees=degrees),invalidateAi=false)},enabled=!busy,label={Text(degrees.toString()+"°")})}
+    listOf(0,90,180,270).forEach{degrees->FilterChip(selected=edits.rotationDegrees==degrees,onClick={applyEdits(edits.copy(rotationDegrees=degrees),invalidateAi=false)},enabled=!busy && !exporting,label={Text(degrees.toString()+"°")})}
    }
 
    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)) {
