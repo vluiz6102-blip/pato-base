@@ -509,7 +509,7 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  val scope=rememberCoroutineScope()
  val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
  val noiseGate=remember(context,uri){NoiseGateAudioProcessor()}
- var noiseReduction by remember(playerKey(uri,project?.id)){mutableFloatStateOf(0f)}
+ var noiseReduction by remember(playerKey(uri,project?.id)){mutableFloatStateOf(project?.noiseReduction ?: 0f)}
  LaunchedEffect(noiseGate,noiseReduction){noiseGate.setStrength(noiseReduction)}
  val renderersFactory=remember(context,noiseGate){
   object:DefaultRenderersFactory(context){
@@ -575,7 +575,7 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
     savingAudioProject=true
     scope.launch{
      try{
-      val saved=withContext(Dispatchers.IO){AudioProjectStore.save(context,uri,currentAudioProject?.id,bass,surround,clarity,dynamicRange)}
+      val saved=withContext(Dispatchers.IO){AudioProjectStore.save(context,uri,currentAudioProject?.id,bass,surround,clarity,dynamicRange,noiseReduction)}
       currentAudioProject=saved
       effectStatus="Projeto de áudio salvo em Meus Projetos."
      }catch(e:Exception){effectStatus=e.message ?: "Não foi possível salvar o projeto de áudio."}
