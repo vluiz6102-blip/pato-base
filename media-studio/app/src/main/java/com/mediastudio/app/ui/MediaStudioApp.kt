@@ -81,7 +81,8 @@ fun MediaStudioApp() {
  var audioUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
- val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;page=Page.PHOTO} }
+ var selectedPhotoProject by remember { mutableStateOf<SavedPhotoProject?>(null) }
+ val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;selectedPhotoProject=null;page=Page.PHOTO} }
  val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;page=Page.VIDEO} }
  val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> audioUri=uri; page=Page.AUDIO }
  val toolsPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsUri=uri; page=Page.TOOLS }
@@ -96,12 +97,12 @@ fun MediaStudioApp() {
  }) { pad ->
   when(page) {
    Page.HOME -> Home(Modifier.padding(pad),{photoPicker.launch("image/*")},{picker.launch("video/*")},{audioPicker.launch("audio/*")},{page=it})
-   Page.PHOTO -> PhotoLab(Modifier.padding(pad),photoUri,{photoPicker.launch("image/*")},{page=Page.HOME})
+   Page.PHOTO -> PhotoLab(Modifier.padding(pad),photoUri,selectedPhotoProject,{photoPicker.launch("image/*")},{page=Page.HOME})
    Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,{picker.launch("video/*")},{page=Page.HOME})
    Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
    Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{page=Page.HOME})
-   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME})
+   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME}) { saved -> selectedPhotoProject=saved;photoUri=android.net.Uri.fromFile(File(saved.sourcePath));page=Page.PHOTO }
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
  }
@@ -520,15 +521,36 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
  if(output!==source)output.recycle()
  return success
 }
-@Composable private fun ProjectsScreen(modifier:Modifier,onBack:()->Unit){
+@Composable private fun ProjectsScreen(
+ modifier:Modifier,
+ onBack:()->Unit,
+ onOpenProject:(SavedPhotoProject)->Unit
+){
  val context=LocalContext.current
  var exports by remember{mutableStateOf<List<ExportEntry>>(emptyList())}
- LaunchedEffect(Unit){exports=withContext(Dispatchers.IO){loadRecentExports(context)}}
+ var projects by remember{mutableStateOf<List<SavedPhotoProject>>(emptyList())}
+ LaunchedEffect(Unit){
+  val stored=withContext(Dispatchers.IO){PhotoProjectStore.load(context) to loadRecentExports(context)}
+  projects=stored.first
+  exports=stored.second
+ }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
   TextButton(onClick=onBack){Text("← Início")}
   Text("MEUS PROJETOS",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)
-  Text("Exportações recentes do MEDIA STUDIO",color=Color(0xFF9EABC2),fontSize=13.sp)
-  if(exports.isEmpty())Text("Ainda não há exportações registradas. Os arquivos criados pelo aplicativo aparecerão aqui.",color=Color(0xFFB7C2D6),fontSize=14.sp)
+  Text("Edições salvas no aparelho",color=Color(0xFF9EABC2),fontSize=13.sp)
+  if(projects.isEmpty())Text("Você ainda não salvou projetos. Abra uma foto no Photo Lab e use Salvar projeto.",color=Color(0xFFB7C2D6),fontSize=13.sp)
+  projects.forEach{project->
+   Card(onClick={onOpenProject(project)},colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(14.dp)){
+    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+     Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
+     Text("Projeto de foto • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
+     Text("Toque para continuar editando",color=Color(0xFFB7A4FF),fontSize=11.sp)
+    }
+   }
+  }
+  Divider(color=Color(0xFF27344A))
+  Text("EXPORTAÇÕES RECENTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  if(exports.isEmpty())Text("Ainda não há arquivos exportados pelo MEDIA STUDIO.",color=Color(0xFFB7C2D6),fontSize=13.sp)
   exports.forEach{entry->
    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(14.dp)){
     Column(Modifier.fillMaxWidth().padding(14.dp)){
@@ -539,6 +561,7 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
   }
  }
 }
+
 private data class ExportEntry(val name:String,val kind:String,val date:String,val timestamp:Long)
 private fun loadRecentExports(context:Context):List<ExportEntry>{
  val list=mutableListOf<ExportEntry>()
@@ -561,16 +584,18 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
  return list.sortedByDescending{it.timestamp}.take(30)
 }
 
-@Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
+@Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,project:SavedPhotoProject?,onPick:()->Unit,onBack:()->Unit) {
  val ctx=LocalContext.current
  val scope=rememberCoroutineScope()
  var source by remember(uri){mutableStateOf<Bitmap?>(null)}
- var brightness by remember(uri){mutableFloatStateOf(0f)}
- var contrast by remember(uri){mutableFloatStateOf(1f)}
- var saturation by remember(uri){mutableFloatStateOf(1f)}
- var temperature by remember(uri){mutableFloatStateOf(0f)}
- var tint by remember(uri){mutableFloatStateOf(0f)}
- var showOriginal by remember(uri){mutableStateOf(false)}
+ var brightness by remember(uri,project?.id){mutableFloatStateOf(project?.brightness ?: 0f)}
+ var contrast by remember(uri,project?.id){mutableFloatStateOf(project?.contrast ?: 1f)}
+ var saturation by remember(uri,project?.id){mutableFloatStateOf(project?.saturation ?: 1f)}
+ var temperature by remember(uri,project?.id){mutableFloatStateOf(project?.temperature ?: 0f)}
+ var tint by remember(uri,project?.id){mutableFloatStateOf(project?.tint ?: 0f)}
+ var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
+ var currentProject by remember(uri,project?.id){mutableStateOf(project)}
+ var savingProject by remember{mutableStateOf(false)}
  var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
  var status by remember(uri){mutableStateOf("")}
  var busy by remember(uri){mutableStateOf(false)}
@@ -653,6 +678,23 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
      }
      if(busy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
     }
+   }
+   Button(onClick={
+    if(uri!=null && !savingProject){
+     savingProject=true
+     scope.launch{
+      try{
+       val saved=withContext(Dispatchers.IO){
+        PhotoProjectStore.save(ctx,uri,currentProject?.id,brightness,contrast,saturation,temperature,tint)
+       }
+       currentProject=saved
+       status="Projeto salvo em Meus Projetos."
+      }catch(e:Exception){status=e.message ?: "Não foi possível salvar o projeto."}
+      finally{savingProject=false}
+     }
+    }
+   },enabled=uri!=null && !busy && !savingProject && !exporting,modifier=Modifier.fillMaxWidth()){
+    Text(if(savingProject)"Salvando projeto..." else "Salvar projeto")
    }
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
     OutlinedButton(onClick={
