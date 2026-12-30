@@ -6,6 +6,10 @@ on:
     paths:
       - "media-studio/**"
       - ".github/workflows/media-studio-android.yml"
+
+concurrency:
+  group: media-studio-android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
