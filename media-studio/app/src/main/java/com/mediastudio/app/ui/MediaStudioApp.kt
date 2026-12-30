@@ -55,6 +55,7 @@ import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
@@ -146,6 +147,7 @@ fun MediaStudioApp() {
  var videoBrightness by remember(uri){mutableFloatStateOf(0f)}
  var videoContrast by remember(uri){mutableFloatStateOf(0f)}
  var videoSaturation by remember(uri){mutableFloatStateOf(1f)}
+ var videoRotation by remember(uri){mutableIntStateOf(0)}
  var outputHeight by remember(uri){mutableIntStateOf(0)}
  var outputFps by remember(uri){mutableIntStateOf(30)}
  var muteAudio by remember(uri){mutableStateOf(false)}
@@ -234,6 +236,10 @@ fun MediaStudioApp() {
    Adjust("Brilho",videoBrightness,-0.5f..0.5f){videoBrightness=it}
    Adjust("Contraste",videoContrast,-0.5f..0.5f){videoContrast=it}
    Adjust("Saturação",videoSaturation,0f..2f){videoSaturation=it}
+   Text("ROTAÇÃO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(0,90,180,270).forEach{degrees->FilterChip(selected=videoRotation==degrees,onClick={videoRotation=degrees},enabled=!exporting,label={Text("$degrees°")})}
+   }
    Text("RESOLUÇÃO DE SAÍDA",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
     listOf(0 to "Original",480 to "480p",720 to "720p",1080 to "1080p",1440 to "1440p",2160 to "4K").forEach{(height,label)->
@@ -267,6 +273,7 @@ fun MediaStudioApp() {
          add(Brightness(videoBrightness))
          add(Contrast(videoContrast))
          add(HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build())
+         if(videoRotation!=0)add(ScaleAndRotateTransformation.Builder().setRotationDegrees(videoRotation.toFloat()).build())
          if(outputHeight>0)add(Presentation.createForHeight(outputHeight))
         }
        )
