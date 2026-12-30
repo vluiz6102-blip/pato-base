@@ -286,7 +286,7 @@ fun MediaStudioApp() {
         .setRemoveAudio(muteAudio)
         .build()
       }
-      val sequence=androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(items)
+      val sequence=androidx.media3.transformer.EditedMediaItemSequence.Builder(items).build()
       val composition=Composition.Builder(sequence).build()
       val file=File(context.cacheDir,"media_studio_join_"+System.currentTimeMillis()+".mp4")
       outputFile=file;exportPercent=0;status="Juntando ${orderedClips.size} vídeos..."
@@ -566,9 +566,6 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  val spatialProcessor=remember(context,uri){StereoImmersiveAudioProcessor()}
  val compressorProcessor=remember(context,uri){DynamicCompressorAudioProcessor()}
  var noiseReduction by remember(playerKey(uri,project?.id)){mutableFloatStateOf(project?.noiseReduction ?: 0f)}
- LaunchedEffect(noiseGate,noiseReduction){noiseGate.setStrength(noiseReduction)}
- LaunchedEffect(spatialProcessor,surround){spatialProcessor.setStrength(surround)}
- LaunchedEffect(compressorProcessor,dynamicRange){compressorProcessor.setStrength(dynamicRange)}
  val renderersFactory=remember(context,noiseGate){
   object:DefaultRenderersFactory(context){
    override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioTrackPlaybackParams:Boolean):AudioSink{
@@ -583,13 +580,6 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  val player=remember(context,uri,sessionId,renderersFactory) {
   if(uri==null)null else ExoPlayer.Builder(context,renderersFactory).build().apply{if(sessionId>0)setAudioSessionId(sessionId);setMediaItem(MediaItem.fromUri(uri));prepare()}
  }
- val latestAudioTransformer=rememberUpdatedState(audioExportTransformer)
- val latestAudioFile=rememberUpdatedState(audioExportFile)
- DisposableEffect(Unit){
-  onDispose{
-   latestAudioTransformer.value?.cancel()
-   latestAudioFile.value?.delete()
-  }
  }
  DisposableEffect(player){onDispose{player?.release()}}
  val effects=remember(player,sessionId){if(sessionId>0)AudioEffects(sessionId)else null}
@@ -609,6 +599,17 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  var audioExportProgress by remember(uri){mutableIntStateOf(0)}
  var audioExportTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
  var audioExportFile by remember(uri){mutableStateOf<File?>(null)}
+  LaunchedEffect(noiseGate,noiseReduction){noiseGate.setStrength(noiseReduction)}
+  LaunchedEffect(spatialProcessor,surround){spatialProcessor.setStrength(surround)}
+  LaunchedEffect(compressorProcessor,dynamicRange){compressorProcessor.setStrength(dynamicRange)}
+  val latestAudioTransformer=rememberUpdatedState(audioExportTransformer)
+  val latestAudioFile=rememberUpdatedState(audioExportFile)
+  DisposableEffect(Unit){
+   onDispose{
+    latestAudioTransformer.value?.cancel()
+    latestAudioFile.value?.delete()
+   }
+  }
  LaunchedEffect(player){val p=player?:return@LaunchedEffect;while(isActive){position=p.currentPosition.coerceAtLeast(0L);duration=p.duration.takeIf{it>0}?:0L;playing=p.isPlaying;delay(250)}}
  LaunchedEffect(effects,bass,surround,clarity,dynamicRange){effects?.applyControls(bass,surround,clarity,dynamicRange)}
  LaunchedEffect(audioExporting,audioExportTransformer){
@@ -774,7 +775,7 @@ private class AudioEffects(sessionId:Int){
    val engine=dynamics
    if(engine!=null){
     for(channel in 0 until engine.channelCount){
-     for(bandIndex in 0 until engine.mbcBandCount){
+     for(bandIndex in 0 until engine.getMbcBandCount()){
       val band=engine.getMbcBandByChannelIndex(channel,bandIndex)
       band.setThreshold((-30f+dynamicRange*16f).coerceIn(-30f,-8f))
       band.setRatio(1.2f+dynamicRange*3f)
