@@ -181,7 +181,7 @@ fun MediaStudioApp() {
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={endMs=player.currentPosition.coerceIn((startMs.toLong()+1000L).coerceAtMost(durationMs),durationMs).toFloat()},enabled=durationMs>1000L && !exporting){Text("Marcar fim atual")}}
    Text("Duração selecionada: "+formatAudioTime((endMs-startMs).toLong()),color=Color(0xFFB7C2D6),fontSize=12.sp)
    if(exporting){
-    LinearProgressIndicator(progress={exportPercent/100f},modifier=Modifier.fillMaxWidth())
+    LinearProgressIndicator(progress=exportPercent/100f,modifier=Modifier.fillMaxWidth())
     Text("Exportando MP4: $exportPercent%",color=Color(0xFFB7A4FF),fontSize=12.sp)
     OutlinedButton(onClick={activeTransformer?.cancel();outputFile?.delete();exporting=false;activeTransformer=null;status="Exportação cancelada."},modifier=Modifier.fillMaxWidth()){Text("Cancelar exportação")}
    }else{
@@ -230,7 +230,9 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
  }
  val dest=context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:return false
  return try{
-  context.contentResolver.openOutputStream(dest)?.use{out->file.inputStream().use{input->input.copyTo(out)}}?:false
+  val stream=context.contentResolver.openOutputStream(dest)?:return false
+  stream.use{out->file.inputStream().use{input->input.copyTo(out)}}
+  true
  }catch(_:Exception){context.contentResolver.delete(dest,null,null);false}
 }
 
