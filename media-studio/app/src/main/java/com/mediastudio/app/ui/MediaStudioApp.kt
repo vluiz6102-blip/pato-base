@@ -8,7 +8,6 @@ import android.app.ActivityManager
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.os.PowerManager
 import android.hardware.display.DisplayManager
@@ -319,14 +318,12 @@ private class AudioEffects(sessionId:Int){
  private var equalizer:Equalizer?=null
  private var bassBoost:BassBoost?=null
  private var virtualizer:Virtualizer?=null
- private var loudness:LoudnessEnhancer?=null
  private val state:String
  init{
   try{equalizer=Equalizer(0,sessionId).apply{enabled=true}}catch(_:Exception){}
   try{bassBoost=BassBoost(0,sessionId).apply{enabled=true}}catch(_:Exception){}
   try{virtualizer=Virtualizer(0,sessionId).apply{enabled=true}}catch(_:Exception){}
-  try{loudness=LoudnessEnhancer(sessionId).apply{enabled=true}}catch(_:Exception){}
-  state=if(equalizer==null&&bassBoost==null&&virtualizer==null&&loudness==null)"Este aparelho não disponibilizou efeitos para esta sessão." else "Efeitos nativos do Android conectados."
+  state=if(equalizer==null&&bassBoost==null&&virtualizer==null)"Este aparelho não disponibilizou efeitos para esta sessão." else "Efeitos nativos do Android conectados."
  }
  fun status()=state
  fun applyControls(bass:Float,surround:Float,clarity:Float){
@@ -335,12 +332,20 @@ private class AudioEffects(sessionId:Int){
   try{
    val eq=equalizer
    if(eq!=null){val bands=eq.numberOfBands.toInt();val range=eq.bandLevelRange;val min=range[0].toInt();val max=range[1].toInt()
-    for(i in 0 until bands){val shaped=when(i){0->bass*.65f;bands-1->clarity*.75f;else->clarity*.25f};val level=(min+(max-min)*shaped).toInt().coerceIn(min,max);eq.setBandLevel(i.toShort(),level.toShort())}
+    for(i in 0 until bands){
+     val frequency=eq.getCenterFreq(i.toShort())/1000
+     val gainDb=when{
+      frequency<250 -> (bass-0.45f)*12f
+      frequency>=3000 -> (clarity-0.35f)*8f
+      else -> 0f
+     }
+     val level=(gainDb*100f).toInt().coerceIn(min,max)
+     eq.setBandLevel(i.toShort(),level.toShort())
+    }
    }
   }catch(_:Exception){}
-  try{loudness?.setTargetGain((clarity*700).toInt())}catch(_:Exception){}
  }
- fun release(){try{equalizer?.release()}catch(_:Exception){};try{bassBoost?.release()}catch(_:Exception){};try{virtualizer?.release()}catch(_:Exception){};try{loudness?.release()}catch(_:Exception){}}
+ fun release(){try{equalizer?.release()}catch(_:Exception){};try{bassBoost?.release()}catch(_:Exception){};try{virtualizer?.release()}catch(_:Exception){}}
 }
 @Composable private fun SmartEngine(modifier:Modifier,onBack:()->Unit){
  val context=LocalContext.current
