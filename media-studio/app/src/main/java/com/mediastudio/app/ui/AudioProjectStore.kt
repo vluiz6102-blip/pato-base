@@ -102,4 +102,36 @@ object AudioProjectStore {
     private fun canRead(context:Context,rawUri:String):Boolean=try{
         context.contentResolver.openAssetFileDescriptor(Uri.parse(rawUri),"r")?.use{true} ?: false
     }catch(_:Exception){false}
+    @Synchronized
+    fun delete(context: Context, id: String): Boolean {
+        val all = load(context)
+        val removed = all.firstOrNull { it.id == id } ?: return false
+        val remaining = all.filterNot { it.id == id }
+        val array = JSONArray()
+        remaining.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("sourceUri", item.sourceUri)
+                    .put("bass", item.bass.toDouble())
+                    .put("spatial", item.spatial.toDouble())
+                    .put("clarity", item.clarity.toDouble())
+                    .put("dynamics", item.dynamics.toDouble())
+                    .put("noiseReduction", item.noiseReduction.toDouble())
+                    .put("createdAt", item.createdAt)
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY, array.toString()).apply()
+        if (remaining.none { it.sourceUri == removed.sourceUri }) {
+            try {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(removed.sourceUri), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+        }
+        return true
+    }
+
 }
