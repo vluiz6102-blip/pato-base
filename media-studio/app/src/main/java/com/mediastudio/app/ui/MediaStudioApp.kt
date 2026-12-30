@@ -8,6 +8,7 @@ import android.app.ActivityManager
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Virtualizer
 import android.os.PowerManager
 import android.hardware.display.DisplayManager
@@ -346,9 +347,10 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
  var bass by remember(player){mutableFloatStateOf(.45f)}
  var surround by remember(player){mutableFloatStateOf(.35f)}
  var clarity by remember(player){mutableFloatStateOf(.35f)}
+ var dynamicRange by remember(player){mutableFloatStateOf(.45f)}
  var profile by remember(player){mutableStateOf("Neutro")}
  LaunchedEffect(player){val p=player?:return@LaunchedEffect;while(isActive){position=p.currentPosition.coerceAtLeast(0L);duration=p.duration.takeIf{it>0}?:0L;playing=p.isPlaying;delay(250)}}
- LaunchedEffect(effects,bass,surround,clarity){effects?.applyControls(bass,surround,clarity)}
+ LaunchedEffect(effects,bass,surround,clarity,dynamicRange){effects?.applyControls(bass,surround,clarity,dynamicRange)}
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
   Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("AUDIO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir áudio")}}
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(22.dp),modifier=Modifier.fillMaxWidth()){
@@ -368,13 +370,14 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
    listOf("Cinema","Música","Voz","Imersivo").forEach{p->FilterChip(selected=profile==p,onClick={
     profile=p
-    when(p){"Cinema"->{bass=.62f;surround=.78f;clarity=.46f};"Música"->{bass=.56f;surround=.28f;clarity=.48f};"Voz"->{bass=.18f;surround=.12f;clarity=.88f};else->{bass=.72f;surround=.92f;clarity=.62f}}
+    when(p){"Cinema"->{bass=.62f;surround=.78f;clarity=.46f;dynamicRange=.55f};"Música"->{bass=.56f;surround=.28f;clarity=.48f;dynamicRange=.30f};"Voz"->{bass=.18f;surround=.12f;clarity=.88f;dynamicRange=.82f};else->{bass=.72f;surround=.92f;clarity=.62f;dynamicRange=.55f}}
    },label={Text(p,fontSize=11.sp)})}
   }
   Text("AJUSTE FINO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
   AudioControl("Graves dinâmicos",bass){bass=it;profile="Personalizado"}
   AudioControl("Espacialização virtual",surround){surround=it;profile="Personalizado"}
   AudioControl("Realce de clareza",clarity){clarity=it;profile="Personalizado"}
+  AudioControl("Controle dinâmico",dynamicRange){dynamicRange=it;profile="Personalizado"}
   Text(effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
   Text("A espacialização depende do efeito suportado pelo aparelho e funciona melhor com fones. Não transforma estéreo em áudio multicanal real.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
@@ -389,15 +392,20 @@ private class AudioEffects(sessionId:Int){
  private var equalizer:Equalizer?=null
  private var bassBoost:BassBoost?=null
  private var virtualizer:Virtualizer?=null
+ private var dynamics:DynamicsProcessing?=null
  private val state:String
  init{
   try{equalizer=Equalizer(0,sessionId).apply{enabled=true}}catch(_:Exception){}
   try{bassBoost=BassBoost(0,sessionId).apply{enabled=true}}catch(_:Exception){}
   try{virtualizer=Virtualizer(0,sessionId).apply{enabled=true}}catch(_:Exception){}
-  state=if(equalizer==null&&bassBoost==null&&virtualizer==null)"Este aparelho não disponibilizou efeitos para esta sessão." else "Efeitos nativos do Android conectados."
+  try{
+   val config=DynamicsProcessing.Config.Builder(DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,2,false,0,true,3,false,0,true).build()
+   dynamics=DynamicsProcessing(0,sessionId,config).apply{enabled=true}
+  }catch(_:Exception){}
+  state=if(equalizer==null&&bassBoost==null&&virtualizer==null&&dynamics==null)"Este aparelho não disponibilizou efeitos para esta sessão." else "Efeitos nativos do Android conectados."
  }
  fun status()=state
- fun applyControls(bass:Float,surround:Float,clarity:Float){
+ fun applyControls(bass:Float,surround:Float,clarity:Float,dynamicRange:Float){
   try{bassBoost?.setStrength((bass*900).toInt().coerceIn(0,1000).toShort())}catch(_:Exception){}
   try{virtualizer?.setStrength((surround*850).toInt().coerceIn(0,1000).toShort())}catch(_:Exception){}
   try{
@@ -415,8 +423,29 @@ private class AudioEffects(sessionId:Int){
     }
    }
   }catch(_:Exception){}
+  try{
+   val engine=dynamics
+   if(engine!=null){
+    for(channel in 0 until engine.channelCount){
+     for(bandIndex in 0 until engine.mbcBandCount){
+      val band=engine.getMbcBandByChannelIndex(channel,bandIndex)
+      band.setThreshold((-30f+dynamicRange*16f).coerceIn(-30f,-8f))
+      band.setRatio(1.2f+dynamicRange*3f)
+      band.setAttackTime(8f)
+      band.setReleaseTime(90f+dynamicRange*100f)
+      engine.setMbcBandByChannelIndex(channel,bandIndex,band)
+     }
+     val limiter=engine.getLimiterByChannelIndex(channel)
+     limiter.setThreshold(-1.5f)
+     limiter.setRatio(15f+dynamicRange*10f)
+     limiter.setAttackTime(3f)
+     limiter.setReleaseTime(70f)
+     engine.setLimiterByChannelIndex(channel,limiter)
+    }
+   }
+  }catch(_:Exception){}
  }
- fun release(){try{equalizer?.release()}catch(_:Exception){};try{bassBoost?.release()}catch(_:Exception){};try{virtualizer?.release()}catch(_:Exception){}}
+ fun release(){try{equalizer?.release()}catch(_:Exception){};try{bassBoost?.release()}catch(_:Exception){};try{virtualizer?.release()}catch(_:Exception){};try{dynamics?.release()}catch(_:Exception){}}
 }
 @Composable private fun SmartEngine(modifier:Modifier,onBack:()->Unit){
  val context=LocalContext.current
