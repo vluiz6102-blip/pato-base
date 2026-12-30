@@ -1,6 +1,16 @@
 package com.mediastudio.app.ui
 
 import android.content.ContentValues
+import android.content.Context
+import android.app.ActivityManager
+import android.media.AudioManager
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
+import android.os.PowerManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -39,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,21 +64,24 @@ fun MediaStudioApp() {
  var page by remember { mutableStateOf(Page.HOME) }
  var photoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var videoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+ var audioUri by remember { mutableStateOf<android.net.Uri?>(null) }
  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;page=Page.PHOTO} }
  val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;page=Page.VIDEO} }
- val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null) page=Page.AUDIO }
+ val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> audioUri=uri; page=Page.AUDIO }
  Scaffold(containerColor=Color(0xFF090D18),bottomBar={
   NavigationBar(containerColor=Color(0xFF111827)) {
    NavigationBarItem(page==Page.HOME,{page=Page.HOME},{Text("⌂")},label={Text("Início")})
    NavigationBarItem(page==Page.PHOTO,{photoPicker.launch("image/*")},{Text("▧")},label={Text("Fotos")})
    NavigationBarItem(page==Page.VIDEO,{picker.launch("video/*")},{Text("▷")},label={Text("Vídeos")})
-   NavigationBarItem(page==Page.AUDIO,{audioPicker.launch("audio/*")},{Text("♫")},label={Text("Áudio")})
+   NavigationBarItem(page==Page.AUDIO,{page=Page.AUDIO},{Text("♫")},label={Text("Áudio")})
   }
  }) { pad ->
   when(page) {
    Page.HOME -> Home(Modifier.padding(pad),{photoPicker.launch("image/*")},{picker.launch("video/*")},{audioPicker.launch("audio/*")},{page=it})
    Page.PHOTO -> PhotoLab(Modifier.padding(pad),photoUri,{photoPicker.launch("image/*")},{page=Page.HOME})
    Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,{picker.launch("video/*")},{page=Page.HOME})
+   Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
+   Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
  }
@@ -89,7 +104,7 @@ fun MediaStudioApp() {
   Spacer(Modifier.height(22.dp)); Text("SEU ESTÚDIO",color=Color(0xFF9EABC2),fontSize=11.sp,fontWeight=FontWeight.Bold)
   Spacer(Modifier.height(10.dp))
   LazyVerticalGrid(GridCells.Fixed(2),verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-   items(modules) { m -> Card(onClick={if(m.page==Page.PHOTO)onPhoto() else if(m.page==Page.VIDEO)onVideo() else if(m.page==Page.AUDIO)onAudio() else onPage(m.page)},colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(18.dp),modifier=Modifier.height(112.dp)) {
+   items(modules) { m -> Card(onClick={if(m.page==Page.PHOTO)onPhoto() else if(m.page==Page.VIDEO)onVideo() else if(m.page==Page.AUDIO)onPage(Page.AUDIO) else onPage(m.page)},colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(18.dp),modifier=Modifier.height(112.dp)) {
     Column(Modifier.fillMaxSize().padding(14.dp),verticalArrangement=Arrangement.Bottom) { Text(m.title,color=Color.White,fontWeight=FontWeight.SemiBold); Text(m.detail,color=Color(0xFF9EABC2),fontSize=11.sp) }
    } }
   }
@@ -132,6 +147,135 @@ fun MediaStudioApp() {
   }
  }
 }
+
+
+@OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
+ val context=LocalContext.current
+ var sessionId by remember(uri){mutableIntStateOf(0)}
+ val player=remember(context,uri) {
+  if(uri==null)null else {
+   val id=(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
+   sessionId=id
+   ExoPlayer.Builder(context).build().apply{if(id>0)setAudioSessionId(id);setMediaItem(MediaItem.fromUri(uri));prepare()}
+  }
+ }
+ DisposableEffect(player){onDispose{player?.release()}}
+ val effects=remember(player,sessionId){if(sessionId>0)AudioEffects(sessionId)else null}
+ DisposableEffect(effects){onDispose{effects?.release()}}
+ var playing by remember(player){mutableStateOf(false)}
+ var position by remember(player){mutableLongStateOf(0L)}
+ var duration by remember(player){mutableLongStateOf(0L)}
+ var bass by remember(player){mutableFloatStateOf(.45f)}
+ var surround by remember(player){mutableFloatStateOf(.35f)}
+ var clarity by remember(player){mutableFloatStateOf(.35f)}
+ var profile by remember(player){mutableStateOf("Neutro")}
+ LaunchedEffect(player){val p=player?:return@LaunchedEffect;while(isActive){position=p.currentPosition.coerceAtLeast(0L);duration=p.duration.takeIf{it>0}?:0L;playing=p.isPlaying;delay(250)}}
+ LaunchedEffect(effects,bass,surround,clarity){effects?.applyControls(bass,surround,clarity)}
+ Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("AUDIO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir áudio")}}
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(22.dp),modifier=Modifier.fillMaxWidth()){
+   Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Text("MEDIA IMMERSIVE AUDIO",color=Color(0xFFB7A4FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
+    Text(if(uri==null)"Sua próxima faixa começa aqui" else "Áudio local selecionado",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+    Text("Processamento em tempo real no dispositivo",color=Color(0xFF9EABC2),fontSize=12.sp)
+    Button(onClick=onPick){Text(if(uri==null)"Selecionar faixa" else "Trocar faixa")}
+    if(player!=null){
+     Slider(value=if(duration>0)position.toFloat().coerceIn(0f,duration.toFloat())else 0f,onValueChange={position=it.toLong()},onValueChangeFinished={player.seekTo(position)},valueRange=0f..duration.coerceAtLeast(1L).toFloat())
+     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(formatAudioTime(position),color=Color(0xFFB7C2D6),fontSize=11.sp);Text(formatAudioTime(duration),color=Color(0xFFB7C2D6),fontSize=11.sp)}
+     Button(onClick={if(player.isPlaying)player.pause()else player.play()},modifier=Modifier.fillMaxWidth()){Text(if(playing)"Pausar"else"Reproduzir")}
+    }
+   }
+  }
+  Text("PERFIS DE SOM",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   listOf("Cinema","Música","Voz","Imersivo").forEach{p->FilterChip(selected=profile==p,onClick={
+    profile=p
+    when(p){"Cinema"->{bass=.62f;surround=.78f;clarity=.46f};"Música"->{bass=.56f;surround=.28f;clarity=.48f};"Voz"->{bass=.18f;surround=.12f;clarity=.88f};else->{bass=.72f;surround=.92f;clarity=.62f}}
+   },label={Text(p,fontSize=11.sp)})}
+  }
+  Text("AJUSTE FINO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  AudioControl("Graves dinâmicos",bass){bass=it;profile="Personalizado"}
+  AudioControl("Espacialização virtual",surround){surround=it;profile="Personalizado"}
+  AudioControl("Realce de clareza",clarity){clarity=it;profile="Personalizado"}
+  Text(effects?.status()?: "Os efeitos serão ativados quando o áudio for carregado.",color=Color(0xFF9EABC2),fontSize=12.sp)
+  Text("A espacialização depende do efeito suportado pelo aparelho e funciona melhor com fones. Não transforma estéreo em áudio multicanal real.",color=Color(0xFF8997AE),fontSize=11.sp)
+ }
+}
+@Composable private fun AudioControl(label:String,value:Float,onChange:(Float)->Unit){
+ Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+  Row(verticalAlignment=Alignment.CenterVertically){Text(label,color=Color.White,fontSize=13.sp);Spacer(Modifier.weight(1f));Text(String.format(Locale.US,"%d%%",(value*100).toInt()),color=Color(0xFFB7C2D6),fontSize=12.sp)}
+  Slider(value=value,onValueChange=onChange,valueRange=0f..1f)
+ }
+}
+private class AudioEffects(sessionId:Int){
+ private var equalizer:Equalizer?=null
+ private var bassBoost:BassBoost?=null
+ private var virtualizer:Virtualizer?=null
+ private var loudness:LoudnessEnhancer?=null
+ private val state:String
+ init{
+  try{equalizer=Equalizer(0,sessionId).apply{enabled=true}}catch(_:Exception){}
+  try{bassBoost=BassBoost(0,sessionId).apply{enabled=true}}catch(_:Exception){}
+  try{virtualizer=Virtualizer(0,sessionId).apply{enabled=true}}catch(_:Exception){}
+  try{loudness=LoudnessEnhancer(sessionId).apply{enabled=true}}catch(_:Exception){}
+  state=if(equalizer==null&&bassBoost==null&&virtualizer==null&&loudness==null)"Este aparelho não disponibilizou efeitos para esta sessão." else "Efeitos nativos do Android conectados."
+ }
+ fun status()=state
+ fun applyControls(bass:Float,surround:Float,clarity:Float){
+  try{bassBoost?.setStrength((bass*900).toInt().coerceIn(0,1000).toShort())}catch(_:Exception){}
+  try{virtualizer?.setStrength((surround*850).toInt().coerceIn(0,1000).toShort())}catch(_:Exception){}
+  try{
+   val eq=equalizer
+   if(eq!=null){val bands=eq.numberOfBands.toInt();val range=eq.bandLevelRange;val min=range[0].toInt();val max=range[1].toInt()
+    for(i in 0 until bands){val shaped=when(i){0->bass*.65f;bands-1->clarity*.75f;else->clarity*.25f};val level=(min+(max-min)*shaped).toInt().coerceIn(min,max);eq.setBandLevel(i.toShort(),level.toShort())}
+   }
+  }catch(_:Exception){}
+  try{loudness?.setTargetGain((clarity*700).toInt())}catch(_:Exception){}
+ }
+ fun release(){try{equalizer?.release()}catch(_:Exception){};try{bassBoost?.release()}catch(_:Exception){};try{virtualizer?.release()}catch(_:Exception){};try{loudness?.release()}catch(_:Exception){}}
+}
+@Composable private fun SmartEngine(modifier:Modifier,onBack:()->Unit){
+ val context=LocalContext.current
+ val info= remember{readDeviceProfile(context)}
+ Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  TextButton(onClick=onBack){Text("← Início")}
+  Text("SMART ENGINE",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(20.dp)){
+   Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Text("PERFIL DE DESEMPENHO",color=Color(0xFFB7A4FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
+    Text(info.tier,color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
+    Text(info.recommendation,color=Color(0xFFB7C2D6),fontSize=13.sp)
+   }
+  }
+  Text("HARDWARE DETECTADO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  DeviceInfoRow("Processador",info.soc);DeviceInfoRow("Arquitetura",info.abi);DeviceInfoRow("Núcleos lógicos",info.cores.toString());DeviceInfoRow("Memória RAM",info.ram);DeviceInfoRow("Tela",info.refresh);DeviceInfoRow("Estado térmico",info.thermal)
+  Text("Esta leitura é informativa. A adaptação automática da carga de renderização será integrada nas próximas etapas.",color=Color(0xFF8997AE),fontSize=11.sp)
+ }
+}
+private data class DeviceProfile(val tier:String,val recommendation:String,val soc:String,val abi:String,val cores:Int,val ram:String,val refresh:String,val thermal:String)
+private fun readDeviceProfile(context:Context):DeviceProfile{
+ val am=context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+ val mem=ActivityManager.MemoryInfo().also{am.getMemoryInfo(it)}
+ val ramGb=mem.totalMem/1024.0/1024.0/1024.0
+ val cores=Runtime.getRuntime().availableProcessors()
+ val soc=if(Build.VERSION.SDK_INT>=31)listOf(Build.SOC_MANUFACTURER,Build.SOC_MODEL).filter{it.isNotBlank()}.joinToString(" ").ifBlank{Build.HARDWARE}else Build.HARDWARE
+ val dm=context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+ val hz=dm.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?:60f
+ val power=context.getSystemService(Context.POWER_SERVICE) as PowerManager
+ val thermal=if(Build.VERSION.SDK_INT>=29)when(power.currentThermalStatus){
+  PowerManager.THERMAL_STATUS_NONE->"Normal";PowerManager.THERMAL_STATUS_LIGHT->"Leve";PowerManager.THERMAL_STATUS_MODERATE->"Moderado";PowerManager.THERMAL_STATUS_SEVERE->"Alto";PowerManager.THERMAL_STATUS_CRITICAL->"Crítico";PowerManager.THERMAL_STATUS_EMERGENCY->"Emergência";PowerManager.THERMAL_STATUS_SHUTDOWN->"Desligamento";else->"Indisponível"
+ }else "Não disponível"
+ val tier=when{ramGb>=8.0&&cores>=8->"Ultra";ramGb>=6.0&&cores>=6->"Premium";ramGb>=4.0&&cores>=4->"Standard";else->"Lite"}
+ val recommendation=when(tier){"Ultra"->"Prévia em alta resolução e processamento paralelo quando suportado.";"Premium"->"Prévia em alta qualidade com tarefas pesadas em blocos.";"Standard"->"Processamento equilibrado e exportação com uso moderado de memória.";else->"Prévia otimizada e processamento em etapas para reduzir pressão de memória."}
+ return DeviceProfile(tier,recommendation,soc,Build.SUPPORTED_ABIS.firstOrNull()?:"Desconhecida",cores,String.format(Locale.US,"%.1f GB",ramGb),String.format(Locale.US,"%.0f Hz",hz),thermal)
+}
+@Composable private fun DeviceInfoRow(label:String,value:String){
+ Row(Modifier.fillMaxWidth().background(Color(0xFF151D2D),RoundedCornerShape(12.dp)).padding(13.dp),verticalAlignment=Alignment.CenterVertically){
+  Text(label,color=Color(0xFF9EABC2),fontSize=12.sp);Spacer(Modifier.weight(1f));Text(value,color=Color.White,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+ }
+}
+private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000L).toInt();return String.format(Locale.US,"%d:%02d",total/60,total%60)}
 
 @Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
  val ctx= LocalContext.current; val scope= rememberCoroutineScope()
