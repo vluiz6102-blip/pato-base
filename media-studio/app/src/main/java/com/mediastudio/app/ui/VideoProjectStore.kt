@@ -46,7 +46,7 @@ object VideoProjectStore {
                             if (uri.isNotBlank()) add(uri)
                         }
                     }
-                    if (sources.isEmpty()) continue
+                    if (sources.isEmpty() || sources.any { !canReadSource(context, it) }) continue
                     add(
                         SavedVideoProject(
                             id = item.optString("id"),
@@ -194,6 +194,12 @@ object VideoProjectStore {
             }
         }
         return true
+    }
+
+    private fun canReadSource(context: Context, rawUri: String): Boolean = try {
+        context.contentResolver.openAssetFileDescriptor(Uri.parse(rawUri), "r")?.use { true } ?: false
+    } catch (_: Exception) {
+        false
     }
 
 }
