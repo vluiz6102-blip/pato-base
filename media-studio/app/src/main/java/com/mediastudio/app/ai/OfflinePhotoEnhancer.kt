@@ -11,7 +11,8 @@ import ai.onnxruntime.TensorInfo
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.FloatBuffer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 /** Offline after its first model download. Uses Real-ESRGAN General x4v3. */
@@ -48,7 +49,8 @@ object OfflinePhotoEnhancer {
                 options.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
                 session = env.createSession(model.absolutePath, options)
             }
-            return runInference(env, session, working)
+            val activeSession = session ?: throw IllegalStateException("Não foi possível iniciar o modelo de IA.")
+            return runInference(env, activeSession, working)
         } finally {
             try { session?.close() } catch (_: Exception) {}
             try { options.close() } catch (_: Exception) {}
@@ -74,8 +76,13 @@ object OfflinePhotoEnhancer {
             ?: throw IllegalStateException("O modelo não declarou uma entrada.")
         val outputName = session.outputNames.firstOrNull()
             ?: throw IllegalStateException("O modelo não declarou uma saída.")
+        val inputBuffer = ByteBuffer.allocateDirect(floats.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+        inputBuffer.put(floats)
+        inputBuffer.rewind()
         val inputTensor = OnnxTensor.createTensor(
-            env, FloatBuffer.wrap(floats),
+            env, inputBuffer,
             longArrayOf(1, 3, height.toLong(), width.toLong())
         )
         try {
