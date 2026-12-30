@@ -21,6 +21,9 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Matrix
+import java.io.ByteArrayInputStream
+import androidx.exifinterface.media.ExifInterface
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -559,6 +562,14 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
  val player=remember(context,uri,sessionId,renderersFactory) {
   if(uri==null)null else ExoPlayer.Builder(context,renderersFactory).build().apply{if(sessionId>0)setAudioSessionId(sessionId);setMediaItem(MediaItem.fromUri(uri));prepare()}
  }
+ val latestAudioTransformer=rememberUpdatedState(audioExportTransformer)
+ val latestAudioFile=rememberUpdatedState(audioExportFile)
+ DisposableEffect(Unit){
+  onDispose{
+   latestAudioTransformer.value?.cancel()
+   latestAudioFile.value?.delete()
+  }
+ }
  DisposableEffect(player){onDispose{player?.release()}}
  val effects=remember(player,sessionId){if(sessionId>0)AudioEffects(sessionId)else null}
  DisposableEffect(effects){onDispose{effects?.release()}}
@@ -588,17 +599,17 @@ private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().or
   }
  }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("AUDIO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir áudio")}}
+  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("AUDIO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick,enabled=!audioExporting && !savingAudioProject){Text("Abrir áudio")}}
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(22.dp),modifier=Modifier.fillMaxWidth()){
    Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
     Text("MEDIA IMMERSIVE AUDIO",color=Color(0xFFB7A4FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
     Text(if(uri==null)"Sua próxima faixa começa aqui" else "Áudio local selecionado",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
     Text("Processamento em tempo real no dispositivo",color=Color(0xFF9EABC2),fontSize=12.sp)
-    Button(onClick=onPick){Text(if(uri==null)"Selecionar faixa" else "Trocar faixa")}
+    Button(onClick=onPick,enabled=!audioExporting && !savingAudioProject){Text(if(uri==null)"Selecionar faixa" else "Trocar faixa")}
     if(player!=null){
-     Slider(value=if(duration>0)position.toFloat().coerceIn(0f,duration.toFloat())else 0f,onValueChange={position=it.toLong()},onValueChangeFinished={player.seekTo(position)},valueRange=0f..duration.coerceAtLeast(1L).toFloat())
+     Slider(value=if(duration>0)position.toFloat().coerceIn(0f,duration.toFloat())else 0f,onValueChange={position=it.toLong()},onValueChangeFinished={player.seekTo(position)},valueRange=0f..duration.coerceAtLeast(1L).toFloat(),enabled=!audioExporting)
      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(formatAudioTime(position),color=Color(0xFFB7C2D6),fontSize=11.sp);Text(formatAudioTime(duration),color=Color(0xFFB7C2D6),fontSize=11.sp)}
-     Button(onClick={if(player.isPlaying)player.pause()else player.play()},modifier=Modifier.fillMaxWidth()){Text(if(playing)"Pausar"else"Reproduzir")}
+     Button(onClick={if(player.isPlaying)player.pause()else player.play()},enabled=!audioExporting,modifier=Modifier.fillMaxWidth()){Text(if(playing)"Pausar"else"Reproduzir")}
     }
    }
   }
@@ -837,7 +848,32 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
  var tempFile by remember{mutableStateOf<File?>(null)}
  var progress by remember{mutableIntStateOf(0)}
  var status by remember{mutableStateOf("")}
- LaunchedEffect(imageUri){if(imageUri!=null){busy=true;bitmap=withContext(Dispatchers.IO){context.contentResolver.openInputStream(imageUri)?.use{decodePreview(it,4096)}};busy=false}}
+ LaunchedEffect(imageUri){
+  val old=bitmap
+  bitmap=null
+  if(old!=null){
+   withFrameNanos{}
+   if(!old.isRecycled)old.recycle()
+  }
+  if(imageUri!=null){
+   busy=true
+   try{
+    val decoded=withContext(Dispatchers.IO){context.contentResolver.openInputStream(imageUri)?.use{decodePreview(it,4096)}}
+    bitmap=decoded
+   }catch(e:Exception){status=e.message ?: "Não foi possível abrir a imagem."}
+   finally{busy=false}
+  }
+ }
+ val latestToolTransformer=rememberUpdatedState(transformer)
+ val latestToolFile=rememberUpdatedState(tempFile)
+ val latestMediaBitmap=rememberUpdatedState(bitmap)
+ DisposableEffect(Unit){
+  onDispose{
+   latestToolTransformer.value?.cancel()
+   latestToolFile.value?.delete()
+   latestMediaBitmap.value?.let{if(!it.isRecycled)it.recycle()}
+  }
+ }
  LaunchedEffect(exporting,transformer){
   while(exporting){val holder=ProgressHolder();val state=transformer?.getProgress(holder)?:return@LaunchedEffect;if(state==Transformer.PROGRESS_STATE_AVAILABLE)progress=holder.progress;delay(500)}
  }
@@ -845,9 +881,9 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
   Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("MEDIA TOOLS",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f))}
   Text("IMAGENS",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-   OutlinedButton(onClick=onPickImage,modifier=Modifier.weight(1f)){Text(if(imageUri==null)"Selecionar imagem" else "Trocar imagem")}
-   OutlinedButton(onClick=onPickVideo,modifier=Modifier.weight(1f)){Text(if(videoUri==null)"Selecionar vídeo" else "Trocar vídeo")}
-   OutlinedButton(onClick=onPickAudio,modifier=Modifier.weight(1f)){Text(if(audioUri==null)"Selecionar áudio" else "Trocar áudio")}
+   OutlinedButton(onClick=onPickImage,enabled=!busy && !exporting,modifier=Modifier.weight(1f)){Text(if(imageUri==null)"Selecionar imagem" else "Trocar imagem")}
+   OutlinedButton(onClick=onPickVideo,enabled=!busy && !exporting,modifier=Modifier.weight(1f)){Text(if(videoUri==null)"Selecionar vídeo" else "Trocar vídeo")}
+   OutlinedButton(onClick=onPickAudio,enabled=!busy && !exporting,modifier=Modifier.weight(1f)){Text(if(audioUri==null)"Selecionar áudio" else "Trocar áudio")}
   }
   if(busy && bitmap==null)Box(Modifier.fillMaxWidth().height(140.dp),contentAlignment=Alignment.Center){CircularProgressIndicator()}
   else if(bitmap!=null){
@@ -1369,19 +1405,50 @@ private data class PhotoAdjustments(
      applyEdits(PhotoAdjustments());showOriginal=false;status=""
     },enabled=!busy && !exporting,modifier=Modifier.weight(1f)){Text("Redefinir")}
     Button(onClick={
+     val outputWasAiEnhanced=aiResult!=null
      val bitmapToSave=finalBitmap
-     if(bitmapToSave!=null)scope.launch {
+     val originalUri=uri
+     val settings=edits
+     if(bitmapToSave!=null && originalUri!=null)scope.launch {
       exporting=true
-      val ok=withContext(Dispatchers.IO){export(ctx,bitmapToSave)}
-      exporting=false
-      status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar."
+      var original:Bitmap?=null
+      var adjustedFull:Bitmap?=null
+      var output:Bitmap?=null
+      try{
+       if(outputWasAiEnhanced){
+        output=bitmapToSave.copy(Bitmap.Config.ARGB_8888,false)
+         ?: throw IllegalStateException("Sem memória para criar a imagem de exportação.")
+       }else{
+        original=withContext(Dispatchers.IO){
+         ctx.contentResolver.openInputStream(originalUri)?.use{decodePreview(it,choosePhotoExportEdge(ctx))}
+        } ?: throw IllegalStateException("Não foi possível reler o arquivo original.")
+        adjustedFull=withContext(Dispatchers.Default){
+         adjust(original!!,settings.brightness,settings.contrast,settings.saturation,settings.temperature,settings.tint)
+        }
+        original?.recycle()
+        original=null
+        output=withContext(Dispatchers.Default){
+         transformPhoto(adjustedFull!!,settings.rotationDegrees,settings.cropRatio)
+        }
+        if(output!==adjustedFull){adjustedFull?.recycle();adjustedFull=null}
+       }
+       val saved=withContext(Dispatchers.IO){export(ctx,output!!)}
+       status=if(saved)"Exportada em Pictures/MediaStudio" else "Falha ao exportar."
+      }catch(e:Exception){
+       status=e.message ?: "Falha ao preparar a exportação."
+      }finally{
+       original?.let{if(!it.isRecycled)it.recycle()}
+       adjustedFull?.let{if(!it.isRecycled)it.recycle()}
+       output?.let{if(!it.isRecycled)it.recycle()}
+       exporting=false
+      }
      }
     },enabled=finalBitmap!=null && !busy && !exporting,modifier=Modifier.weight(1f)){
-     Text(if(exporting)"Salvando..." else "Exportar")
+     Text(if(exporting)"Exportando..." else "Exportar")
     }
    }
    Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
-   Text("O modelo amplia 4x e pode reconstruir texturas plausíveis. Ele não recupera fielmente detalhes que nunca existiram na imagem.",color=Color(0xFF8997AE),fontSize=11.sp)
+   Text("A exportação normal relê o original e adapta a resolução à memória disponível (até 6144 px). A saída de IA é limitada pelo próprio processamento. Nenhum método recupera fielmente detalhes ausentes.",color=Color(0xFF8997AE),fontSize=11.sp)
   }
  }
 }
@@ -1394,10 +1461,37 @@ private fun decodePreview(input: java.io.InputStream, maxSide:Int=3072): Bitmap?
  val bytes=input.readBytes()
  val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
  BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+ if(bounds.outWidth<=0 || bounds.outHeight<=0)return null
  var sample=1
  while(bounds.outWidth/sample>maxSide || bounds.outHeight/sample>maxSide) sample*=2
  val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888}
- return BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+ val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)?:return null
+ val orientation=try{
+  ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL)
+ }catch(_:Exception){ExifInterface.ORIENTATION_NORMAL}
+ val matrix=Matrix()
+ when(orientation){
+  ExifInterface.ORIENTATION_FLIP_HORIZONTAL->matrix.setScale(-1f,1f)
+  ExifInterface.ORIENTATION_ROTATE_180->matrix.setRotate(180f)
+  ExifInterface.ORIENTATION_FLIP_VERTICAL->matrix.setScale(1f,-1f)
+  ExifInterface.ORIENTATION_TRANSPOSE->{matrix.setRotate(90f);matrix.postScale(-1f,1f)}
+  ExifInterface.ORIENTATION_ROTATE_90->matrix.setRotate(90f)
+  ExifInterface.ORIENTATION_TRANSVERSE->{matrix.setRotate(270f);matrix.postScale(-1f,1f)}
+  ExifInterface.ORIENTATION_ROTATE_270->matrix.setRotate(270f)
+ }
+ if(matrix.isIdentity)return decoded
+ val oriented=Bitmap.createBitmap(decoded,0,0,decoded.width,decoded.height,matrix,true)
+ if(oriented!==decoded)decoded.recycle()
+ return oriented
+}
+private fun choosePhotoExportEdge(context:Context):Int{
+ val manager=context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+ val memory=ActivityManager.MemoryInfo().also{manager.getMemoryInfo(it)}
+ return when{
+  memory.availMem>=5_000_000_000L->6144
+  memory.availMem>=2_500_000_000L->4096
+  else->3072
+ }
 }
 private fun adjust(src:Bitmap,brightness:Float,contrast:Float,saturation:Float,temperature:Float,tint:Float):Bitmap {
  val out=Bitmap.createBitmap(src.width,src.height,Bitmap.Config.ARGB_8888)
