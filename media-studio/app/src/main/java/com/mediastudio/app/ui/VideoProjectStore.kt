@@ -18,6 +18,7 @@ data class SavedVideoProject(
     val brightness: Float,
     val contrast: Float,
     val saturation: Float,
+    val speed: Float,
     val rotationDegrees: Int,
     val overlayText: String,
     val outputHeight: Int,
@@ -56,6 +57,7 @@ object VideoProjectStore {
                             brightness = item.optDouble("brightness", 0.0).toFloat(),
                             contrast = item.optDouble("contrast", 0.0).toFloat(),
                             saturation = item.optDouble("saturation", 1.0).toFloat(),
+                            speed = item.optDouble("speed", 1.0).toFloat(),
                             rotationDegrees = item.optInt("rotationDegrees", 0),
                             overlayText = item.optString("overlayText", ""),
                             outputHeight = item.optInt("outputHeight", 0),
@@ -81,6 +83,7 @@ object VideoProjectStore {
         brightness: Float,
         contrast: Float,
         saturation: Float,
+        speed: Float,
         rotationDegrees: Int,
         overlayText: String,
         outputHeight: Int,
@@ -113,6 +116,7 @@ object VideoProjectStore {
             brightness = brightness,
             contrast = contrast,
             saturation = saturation,
+            speed = speed.coerceIn(0.25f, 4f),
             rotationDegrees = rotationDegrees,
             overlayText = overlayText,
             outputHeight = outputHeight,
@@ -136,6 +140,7 @@ object VideoProjectStore {
                     .put("brightness", item.brightness.toDouble())
                     .put("contrast", item.contrast.toDouble())
                     .put("saturation", item.saturation.toDouble())
+                    .put("speed", item.speed.toDouble())
                     .put("rotationDegrees", item.rotationDegrees)
                     .put("overlayText", item.overlayText)
                     .put("outputHeight", item.outputHeight)
