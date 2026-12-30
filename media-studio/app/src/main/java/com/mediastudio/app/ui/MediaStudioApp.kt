@@ -186,6 +186,7 @@ fun MediaStudioApp() {
  var aiVideoTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
  var aiVideoOutput by remember(uri){mutableStateOf<File?>(null)}
  var aiVideoPrepared by remember(uri){mutableStateOf<OfflineVideoEnhancer.PreparedExport?>(null)}
+ var aiVideoOutputEdge by remember(uri,project?.id){mutableIntStateOf(1920)}
  var orderedClips by remember(clips,project?.id){mutableStateOf(project?.sourceUris?.map{android.net.Uri.parse(it)} ?: clips)}
  var currentVideoProject by remember(uri,project?.id){mutableStateOf(project)}
  var savingVideoProject by remember{mutableStateOf(false)}
@@ -292,7 +293,21 @@ fun MediaStudioApp() {
    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)){
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
      Text("AI VIDEO RESTORE",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
-     Text("A IA amplia e restaura cada quadro no aparelho, preservando a faixa de áudio original quando disponível. Limite atual: trechos de até 8 segundos.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+     Text("A IA restaura quadros no aparelho e preserva a faixa de áudio quando disponível. Limite atual: trechos de até 8 segundos.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+     Text("RESOLUÇÃO DE SAÍDA",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
+     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+      listOf(1920 to "1080p",2560 to "1440p",3840 to "4K").forEach{(edge,label)->
+       FilterChip(selected=aiVideoOutputEdge==edge,onClick={aiVideoOutputEdge=edge},enabled=!aiVideoRunning,label={Text(label)})
+      }
+     }
+     OutlinedButton(onClick={
+      aiVideoOutputEdge=when{
+       deviceProfile.thermal=="Alto" || deviceProfile.thermal=="Crítico" || deviceProfile.thermal=="Emergência" -> 1920
+       deviceProfile.tier=="Ultra" -> 3840
+       deviceProfile.tier=="Premium" -> 2560
+       else -> 1920
+      }
+     },enabled=!aiVideoRunning,modifier=Modifier.fillMaxWidth()){Text("Otimizar IA com Smart Engine")}
      if(aiVideoRunning){
       LinearProgressIndicator(progress=aiVideoProgress/100f,modifier=Modifier.fillMaxWidth())
       Text("$aiVideoProgress% • $aiVideoStatus",color=Color(0xFFB7A4FF),fontSize=12.sp)
@@ -320,7 +335,7 @@ fun MediaStudioApp() {
         aiVideoJob=scope.launch{
          var prepared:OfflineVideoEnhancer.PreparedExport?=null
          try{
-          val preparedExport=OfflineVideoEnhancer.prepare(context,source,trimStart,trimEnd){percent,message->
+          val preparedExport=OfflineVideoEnhancer.prepare(context,source,trimStart,trimEnd,aiVideoOutputEdge){percent,message->
            withContext(Dispatchers.Main){aiVideoProgress=percent;aiVideoStatus=message}
           }
           prepared=preparedExport
