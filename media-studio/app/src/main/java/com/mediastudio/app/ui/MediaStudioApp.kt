@@ -65,9 +65,11 @@ fun MediaStudioApp() {
  var photoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var videoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var audioUri by remember { mutableStateOf<android.net.Uri?>(null) }
+ var toolsUri by remember { mutableStateOf<android.net.Uri?>(null) }
  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;page=Page.PHOTO} }
  val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;page=Page.VIDEO} }
  val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> audioUri=uri; page=Page.AUDIO }
+ val toolsPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsUri=uri; page=Page.TOOLS }
  Scaffold(containerColor=Color(0xFF090D18),bottomBar={
   NavigationBar(containerColor=Color(0xFF111827)) {
    NavigationBarItem(page==Page.HOME,{page=Page.HOME},{Text("⌂")},label={Text("Início")})
@@ -82,6 +84,8 @@ fun MediaStudioApp() {
    Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,{picker.launch("video/*")},{page=Page.HOME})
    Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
+   Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,{toolsPicker.launch("image/*")},{page=Page.HOME})
+   Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME})
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
  }
@@ -273,6 +277,103 @@ private fun readDeviceProfile(context:Context):DeviceProfile{
 }
 private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000L).toInt();return String.format(Locale.US,"%d:%02d",total/60,total%60)}
 
+
+@Composable private fun MediaTools(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit){
+ val context=LocalContext.current
+ val scope=rememberCoroutineScope()
+ var bitmap by remember(uri){mutableStateOf<Bitmap?>(null)}
+ var format by remember(uri){mutableStateOf("JPEG")}
+ var maxDimension by remember(uri){mutableFloatStateOf(4096f)}
+ var quality by remember(uri){mutableFloatStateOf(90f)}
+ var busy by remember{mutableStateOf(false)}
+ var status by remember{mutableStateOf("")}
+ LaunchedEffect(uri){if(uri!=null){busy=true;bitmap=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{decodePreview(it,4096)}};busy=false}}
+ Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("MEDIA TOOLS",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir imagem")}}
+  Text("CONVERSOR DE IMAGENS",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  if(bitmap==null){
+   Box(Modifier.fillMaxWidth().height(280.dp),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){if(busy)CircularProgressIndicator()else{Text("Converta e redimensione imagens",color=Color.White);Button(onClick=onPick){Text("Selecionar imagem")}}}}
+  }else{
+   Card(Modifier.fillMaxWidth().height(220.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(18.dp)){Image(bitmap!!.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit)}
+   Text("Formato de saída",color=Color.White,fontWeight=FontWeight.SemiBold)
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    listOf("JPEG","PNG","WEBP").forEach{f->FilterChip(selected=format==f,onClick={format=f},label={Text(f)})}
+   }
+   Text("Maior lado: \${maxDimension.toInt()} px",color=Color.White,fontSize=13.sp)
+   Slider(value=maxDimension,onValueChange={maxDimension=it},valueRange=512f..4096f,steps=6)
+   Text("Qualidade: \${quality.toInt()}%",color=Color.White,fontSize=13.sp)
+   Slider(value=quality,onValueChange={quality=it},valueRange=50f..100f,steps=9,enabled=format!="PNG")
+   Button(onClick={
+    val src=bitmap
+    if(src!=null){busy=true;status="";scope.launch{
+     val ok=withContext(Dispatchers.IO){exportConvertedImage(context,src,format,maxDimension.toInt(),quality.toInt())}
+     busy=false;status=if(ok)"Arquivo salvo em Pictures/MediaStudio" else "Não foi possível converter esta imagem."
+    }}
+   },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"Convertendo..." else "Converter e salvar")}
+   Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
+   Text("A conversão trabalha numa cópia e mantém o arquivo original intacto. Imagens muito grandes são carregadas com limite de 4096 px nesta versão.",color=Color(0xFF8997AE),fontSize=11.sp)
+  }
+ }
+}
+private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide:Int,quality:Int):Boolean{
+ val longSide=maxOf(source.width,source.height)
+ val scale=minOf(1f,maxSide.toFloat()/longSide.toFloat())
+ val output=if(scale<1f)Bitmap.createScaledBitmap(source,(source.width*scale).toInt().coerceAtLeast(1),(source.height*scale).toInt().coerceAtLeast(1),true)else source
+ val config=when(format){"PNG"->Bitmap.CompressFormat.PNG;"WEBP"->Bitmap.CompressFormat.WEBP;else->Bitmap.CompressFormat.JPEG}
+ val ext=when(format){"PNG"->"png";"WEBP"->"webp";else->"jpg"}
+ val mime=when(format){"PNG"->"image/png";"WEBP"->"image/webp";else->"image/jpeg"}
+ val values=ContentValues().apply{
+  put(MediaStore.Images.Media.DISPLAY_NAME,"MEDIA_STUDIO_"+SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())+"."+ext)
+  put(MediaStore.Images.Media.MIME_TYPE,mime)
+  if(Build.VERSION.SDK_INT>=29)put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/MediaStudio")
+ }
+ val dest=ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)?:return false
+ val success=try{ctx.contentResolver.openOutputStream(dest)?.use{output.compress(config,quality.coerceIn(50,100),it)}?:false}catch(_:Exception){false}
+ if(!success)ctx.contentResolver.delete(dest,null,null)
+ if(output!==source)output.recycle()
+ return success
+}
+@Composable private fun ProjectsScreen(modifier:Modifier,onBack:()->Unit){
+ val context=LocalContext.current
+ var exports by remember{mutableStateOf<List<ExportEntry>>(emptyList())}
+ LaunchedEffect(Unit){exports=withContext(Dispatchers.IO){loadRecentExports(context)}}
+ Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  TextButton(onClick=onBack){Text("← Início")}
+  Text("MEUS PROJETOS",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)
+  Text("Exportações recentes do MEDIA STUDIO",color=Color(0xFF9EABC2),fontSize=13.sp)
+  if(exports.isEmpty())Text("Ainda não há exportações registradas. Os arquivos criados pelo aplicativo aparecerão aqui.",color=Color(0xFFB7C2D6),fontSize=14.sp)
+  exports.forEach{entry->
+   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(14.dp)){
+    Column(Modifier.fillMaxWidth().padding(14.dp)){
+     Text(entry.name,color=Color.White,fontWeight=FontWeight.SemiBold)
+     Text(entry.kind+" • "+entry.date,color=Color(0xFF9EABC2),fontSize=11.sp)
+    }
+   }
+  }
+ }
+}
+private data class ExportEntry(val name:String,val kind:String,val date:String)
+private fun loadRecentExports(context:Context):List<ExportEntry>{
+ val list=mutableListOf<ExportEntry>()
+ val collections=listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Imagem",MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Vídeo")
+ for((collection,kind) in collections){
+  try{
+   val projection=arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,MediaStore.MediaColumns.DATE_ADDED,MediaStore.MediaColumns.RELATIVE_PATH)
+   val selection="\${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+   context.contentResolver.query(collection,projection,selection,arrayOf("%MediaStudio%"),"\${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use{cursor->
+    val nameIdx=cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+    val dateIdx=cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+    while(cursor.moveToNext()){
+     val name=cursor.getString(nameIdx)?:continue
+     val date=Date(cursor.getLong(dateIdx)*1000L)
+     list.add(ExportEntry(name,kind,SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(date)))
+    }
+   }
+  }catch(_:Exception){}
+ }
+ return list.sortedByDescending{it.date}.take(30)
+}
+
 @Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
  val ctx= LocalContext.current; val scope= rememberCoroutineScope()
  var source by remember(uri){mutableStateOf<Bitmap?>(null)}
@@ -312,12 +413,12 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
  Row(verticalAlignment=Alignment.CenterVertically){Text(label,color=Color.White,fontSize=13.sp);Spacer(Modifier.weight(1f));Text(String.format(Locale.US,"%.2f",value),color=Color.LightGray,fontSize=12.sp)}
  Slider(value=value,onValueChange=change,valueRange=range)
 }
-private fun decodePreview(input: java.io.InputStream): Bitmap? {
+private fun decodePreview(input: java.io.InputStream, maxSide:Int=3072): Bitmap? {
  val bytes=input.readBytes()
  val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
  BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
  var sample=1
- while(bounds.outWidth/sample>3072 || bounds.outHeight/sample>3072) sample*=2
+ while(bounds.outWidth/sample>maxSide || bounds.outHeight/sample>maxSide) sample*=2
  val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888}
  return BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
 }
