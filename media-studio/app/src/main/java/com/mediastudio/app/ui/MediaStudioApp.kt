@@ -491,7 +491,8 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
  }
  val dest=context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:return false
  return try{
-  val stream=context.contentResolver.openOutputStream(dest)?:return false
+  val stream=context.contentResolver.openOutputStream(dest)
+  if(stream==null){context.contentResolver.delete(dest,null,null);return false}
   stream.use{out->file.inputStream().use{input->input.copyTo(out)}}
   true
  }catch(_:Exception){context.contentResolver.delete(dest,null,null);false}
@@ -851,7 +852,8 @@ private fun copyToolOutputToMediaStore(context:Context,file:File,audio:Boolean):
  }
  val destination=context.contentResolver.insert(collection,values)?:return false
  return try{
-  val stream=context.contentResolver.openOutputStream(destination)?:return false
+  val stream=context.contentResolver.openOutputStream(destination)
+  if(stream==null){context.contentResolver.delete(destination,null,null);return false}
   stream.use{out->file.inputStream().use{input->input.copyTo(out)}}
   true
  }catch(_:Exception){context.contentResolver.delete(destination,null,null);false}
@@ -870,7 +872,10 @@ private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide
   if(Build.VERSION.SDK_INT>=29)put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/MediaStudio")
  }
  val dest=ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)?:return false
- val success=try{ctx.contentResolver.openOutputStream(dest)?.use{output.compress(config,quality.coerceIn(50,100),it)}?:false}catch(_:Exception){false}
+ val success=try{
+  val stream=ctx.contentResolver.openOutputStream(dest)
+  if(stream==null)false else stream.use{output.compress(config,quality.coerceIn(50,100),it)}
+ }catch(_:Exception){false}
  if(!success)ctx.contentResolver.delete(dest,null,null)
  if(output!==source)output.recycle()
  return success
@@ -1220,7 +1225,10 @@ private fun transformPhoto(source:Bitmap,rotationDegrees:Int,cropRatio:Float):Bi
 private fun export(ctx:android.content.Context,b:Bitmap):Boolean {
  val v=ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"MEDIA_STUDIO_"+SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())+".jpg");put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");if(Build.VERSION.SDK_INT>=29)put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/MediaStudio")}
  val uri=ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,v)?:return false
- return try{ctx.contentResolver.openOutputStream(uri)?.use{b.compress(Bitmap.CompressFormat.JPEG,95,it)}?:false}catch(e:Exception){ctx.contentResolver.delete(uri,null,null);false}
+ return try{
+  val stream=ctx.contentResolver.openOutputStream(uri)
+  if(stream==null){ctx.contentResolver.delete(uri,null,null);false}else stream.use{b.compress(Bitmap.CompressFormat.JPEG,95,it)}
+ }catch(e:Exception){ctx.contentResolver.delete(uri,null,null);false}
 }
 private fun persistVideoUri(context:Context,uri:android.net.Uri){
  try{
