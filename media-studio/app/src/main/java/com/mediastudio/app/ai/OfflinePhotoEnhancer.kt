@@ -32,39 +32,38 @@ object OfflinePhotoEnhancer {
     fun open(context: Context, maxOutputEdge: Int = 4096): Session {
         val model = ensureModel(context)
         val env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions().apply {
+        val tileSize = selectTileSize(context)
+        val nnapiOptions = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
         }
-        val session = try {
-            try {
-                options.addNnapi()
-                env.createSession(model.absolutePath, options)
-            } catch (_: Exception) {
-                try { options.close() } catch (_: Exception) {}
-                val cpuOptions = OrtSession.SessionOptions().apply {
-                    setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
-                }
-                try {
-                    val cpuSession = env.createSession(model.absolutePath, cpuOptions)
-                    return Session(env, cpuSession, cpuOptions, selectTileSize(context), maxOutputEdge)
-                } catch (error: Exception) {
-                    try { cpuOptions.close() } catch (_: Exception) {}
-                    throw error
-                }
-            }
+        try {
+            nnapiOptions.addNnapi()
+            val nnapiSession = env.createSession(model.absolutePath, nnapiOptions)
+            return Session(env, nnapiSession, nnapiOptions, tileSize, maxOutputEdge, model.absolutePath, true)
+        } catch (_: Exception) {
+            try { nnapiOptions.close() } catch (_: Exception) {}
+        }
+
+        val cpuOptions = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+        }
+        return try {
+            val cpuSession = env.createSession(model.absolutePath, cpuOptions)
+            Session(env, cpuSession, cpuOptions, tileSize, maxOutputEdge, model.absolutePath, false)
         } catch (error: Exception) {
-            try { options.close() } catch (_: Exception) {}
+            try { cpuOptions.close() } catch (_: Exception) {}
             throw error
         }
-        return Session(env, session, options, selectTileSize(context), maxOutputEdge)
     }
 
     class Session internal constructor(
         private val environment: OrtEnvironment,
-        private val session: OrtSession,
-        private val sessionOptions: OrtSession.SessionOptions,
+        private var session: OrtSession,
+        private var sessionOptions: OrtSession.SessionOptions,
         private val tileSize: Int,
-        private val maxOutputEdge: Int
+        private val maxOutputEdge: Int,
+        private val modelPath: String,
+        private var nnapiActive: Boolean
     ) : Closeable {
         @Synchronized
         fun enhance(input: Bitmap): Bitmap {
@@ -127,6 +126,30 @@ object OfflinePhotoEnhancer {
         }
 
         private fun infer(bitmap: Bitmap): Bitmap {
+            return try {
+                inferWithCurrentSession(bitmap)
+            } catch (error: Exception) {
+                if (!nnapiActive) throw error
+                // Some NNAPI drivers accept the graph but fail with a dynamic tile shape.
+                // Recreate a CPU session once, then retry this exact tile.
+                try { session.close() } catch (_: Exception) {}
+                try { sessionOptions.close() } catch (_: Exception) {}
+                val cpuOptions = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+                }
+                session = try {
+                    environment.createSession(modelPath, cpuOptions)
+                } catch (cpuError: Exception) {
+                    try { cpuOptions.close() } catch (_: Exception) {}
+                    throw cpuError
+                }
+                sessionOptions = cpuOptions
+                nnapiActive = false
+                inferWithCurrentSession(bitmap)
+            }
+        }
+
+        private fun inferWithCurrentSession(bitmap: Bitmap): Bitmap {
             val width = bitmap.width
             val height = bitmap.height
             val pixels = IntArray(width * height)
