@@ -1,5 +1,7 @@
 package com.mediastudio.app.ui
 
+import com.mediastudio.app.ai.OfflinePhotoEnhancer
+
 import android.content.ContentValues
 import android.content.Context
 import android.app.ActivityManager
@@ -458,36 +460,117 @@ private fun loadRecentExports(context:Context):List<ExportEntry>{
 }
 
 @Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
- val ctx= LocalContext.current; val scope= rememberCoroutineScope()
+ val ctx=LocalContext.current
+ val scope=rememberCoroutineScope()
  var source by remember(uri){mutableStateOf<Bitmap?>(null)}
- var brightness by remember{mutableFloatStateOf(0f)}; var contrast by remember{mutableFloatStateOf(1f)}; var saturation by remember{mutableFloatStateOf(1f)}
-  var temperature by remember{mutableFloatStateOf(0f)}; var tint by remember{mutableFloatStateOf(0f)}; var showOriginal by remember{mutableStateOf(false)}
- var status by remember{mutableStateOf("")}; var busy by remember{mutableStateOf(false)}
- LaunchedEffect(uri){if(uri!=null){busy=true;source=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}};busy=false}}
-  var result by remember { mutableStateOf<Bitmap?>(null) }
-  LaunchedEffect(source,brightness,contrast,saturation) {
-   result = withContext(Dispatchers.Default) { source?.let { adjust(it,brightness,contrast,saturation,temperature,tint) } }
+ var brightness by remember(uri){mutableFloatStateOf(0f)}
+ var contrast by remember(uri){mutableFloatStateOf(1f)}
+ var saturation by remember(uri){mutableFloatStateOf(1f)}
+ var temperature by remember(uri){mutableFloatStateOf(0f)}
+ var tint by remember(uri){mutableFloatStateOf(0f)}
+ var showOriginal by remember(uri){mutableStateOf(false)}
+ var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
+ var status by remember(uri){mutableStateOf("")}
+ var busy by remember(uri){mutableStateOf(false)}
+ var exporting by remember{mutableStateOf(false)}
+
+ LaunchedEffect(uri) {
+  if(uri!=null) {
+   busy=true
+   try {
+    source=withContext(Dispatchers.IO) {
+     ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}
+    }
+    if(source==null)status="Não foi possível abrir esta imagem."
+   } catch(e:Exception) { status=e.message ?: "Falha ao carregar a imagem." }
+   finally { busy=false }
   }
-  val rendered = result
- Column(modifier.fillMaxSize().padding(16.dp)) {
-  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("PHOTO LAB",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir foto")}}
-  if(busy) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
-  else if(rendered==null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Text("Escolha uma imagem",color=Color.White);Button(onClick=onPick){Text("Selecionar imagem")}}}
-  else {
-   Card(Modifier.fillMaxWidth().weight(1f),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D))) { Image(rendered!!.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit) }
-   Spacer(Modifier.height(8.dp)); Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold)
-   Adjust("Brilho",brightness,-0.5f..0.5f){brightness=it};Adjust("Contraste",contrast,0.5f..1.8f){contrast=it};Adjust("Saturação",saturation,0f..2f){saturation=it}
-   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    OutlinedButton(onClick={brightness=0f;contrast=1f;saturation=1f;temperature=0f;tint=0f;showOriginal=false},modifier=Modifier.weight(1f)){Text("Redefinir")}
-    Button(onClick={
-      val bitmapToSave = rendered
-      if (bitmapToSave != null) scope.launch {
-       val ok=withContext(Dispatchers.IO){export(ctx,bitmapToSave)}
-       status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar"
+ }
+ var result by remember(uri){mutableStateOf<Bitmap?>(null)}
+ LaunchedEffect(source,brightness,contrast,saturation,temperature,tint) {
+  result=withContext(Dispatchers.Default) {
+   source?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
+  }
+ }
+ val finalBitmap=aiResult ?: result
+ val displayed=if(showOriginal)source else finalBitmap
+
+ Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   TextButton(onClick=onBack){Text("← Voltar")}
+   Text("PHOTO LAB",color=Color.White,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.weight(1f))
+   TextButton(onClick=onPick){Text("Abrir foto")}
+  }
+  if(busy && source==null) {
+   Box(Modifier.fillMaxWidth().height(300.dp),contentAlignment=Alignment.Center){CircularProgressIndicator()}
+  } else if(source==null) {
+   Box(Modifier.fillMaxWidth().height(300.dp),contentAlignment=Alignment.Center) {
+    Column(horizontalAlignment=Alignment.CenterHorizontally) {
+     Text("Escolha uma imagem para editar",color=Color.White)
+     Button(onClick=onPick){Text("Selecionar imagem")}
+    }
+   }
+  } else {
+   Card(Modifier.fillMaxWidth().height(280.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D))) {
+    displayed?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit)}
+   }
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+    Text(if(showOriginal)"Original" else if(aiResult!=null)"IA x4 aplicada" else "Prévia editada",color=Color(0xFFB7A4FF),fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+    TextButton(onClick={showOriginal=!showOriginal}){Text(if(showOriginal)"Ver edição" else "Comparar original")}
+   }
+   Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Adjust("Brilho",brightness,-0.5f..0.5f){brightness=it;aiResult=null;showOriginal=false}
+   Adjust("Contraste",contrast,0.5f..1.8f){contrast=it;aiResult=null;showOriginal=false}
+   Adjust("Saturação",saturation,0f..2f){saturation=it;aiResult=null;showOriginal=false}
+   Adjust("Temperatura",temperature,-1f..1f){temperature=it;aiResult=null;showOriginal=false}
+   Adjust("Matiz",tint,-1f..1f){tint=it;aiResult=null;showOriginal=false}
+
+   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)) {
+    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+     Text("AI PHOTO ENHANCE",color=Color(0xFFB7A4FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
+     Text("Super-resolução x4 no próprio celular. Na primeira utilização, o modelo é baixado; depois pode funcionar offline.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+     Button(onClick={
+      val input=result ?: source
+      if(input!=null && !busy) {
+       busy=true
+       showOriginal=false
+       status="Preparando o modelo e aprimorando a imagem..."
+       scope.launch {
+        try {
+         val enhanced=withContext(Dispatchers.IO){OfflinePhotoEnhancer.enhance(ctx,input)}
+         aiResult=enhanced
+         status="Aprimoramento concluído. A imagem original continua intacta."
+        } catch(e:Exception) {
+         status="Não foi possível aprimorar: "+(e.message ?: "erro no modelo ou no processamento.")
+        } finally { busy=false }
+       }
       }
-     },modifier=Modifier.weight(1f)){Text("Exportar")}
+     },enabled=!busy && !exporting,modifier=Modifier.fillMaxWidth()) {
+      Text(if(busy)"Processando..." else "Aprimorar com IA x4")
+     }
+     if(busy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+    }
+   }
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+    OutlinedButton(onClick={
+     brightness=0f;contrast=1f;saturation=1f;temperature=0f;tint=0f
+     aiResult=null;showOriginal=false;status=""
+    },enabled=!busy && !exporting,modifier=Modifier.weight(1f)){Text("Redefinir")}
+    Button(onClick={
+     val bitmapToSave=finalBitmap
+     if(bitmapToSave!=null)scope.launch {
+      exporting=true
+      val ok=withContext(Dispatchers.IO){export(ctx,bitmapToSave)}
+      exporting=false
+      status=if(ok)"Exportada em Pictures/MediaStudio" else "Falha ao exportar."
+     }
+    },enabled=finalBitmap!=null && !busy && !exporting,modifier=Modifier.weight(1f)){
+     Text(if(exporting)"Salvando..." else "Exportar")
+    }
    }
    Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
+   Text("O modelo amplia 4x e pode reconstruir texturas plausíveis. Ele não recupera fielmente detalhes que nunca existiram na imagem.",color=Color(0xFF8997AE),fontSize=11.sp)
   }
  }
 }
