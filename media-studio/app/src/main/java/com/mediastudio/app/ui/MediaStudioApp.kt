@@ -1146,7 +1146,14 @@ private data class PhotoAdjustments(
  var result by remember(uri){mutableStateOf<Bitmap?>(null)}
  var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
  var currentProject by remember(uri,project?.id){mutableStateOf(project)}
- fun clearAiResult(){val old=aiResult;aiResult=null;if(old!=null && old!==source && old!==result && !old.isRecycled)old.recycle()}
+ fun clearAiResult(){
+  val old=aiResult
+  aiResult=null
+  if(old!=null)scope.launch{
+   withFrameNanos{}
+   if(old!==source && old!==result && !old.isRecycled)old.recycle()
+  }
+ }
  fun applyEdits(next:PhotoAdjustments,invalidateAi:Boolean=true){
   if(next!=edits){
    undoStack.add(edits)
@@ -1200,8 +1207,13 @@ private data class PhotoAdjustments(
   }
  }
  LaunchedEffect(source,brightness,contrast,saturation,temperature,tint) {
-  val updated=withContext(Dispatchers.Default) {
-   source?.takeIf{!it.isRecycled}?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
+  val snapshot=source?.takeIf{!it.isRecycled}?.copy(Bitmap.Config.ARGB_8888,false)
+  val updated=try{
+   withContext(Dispatchers.Default) {
+    snapshot?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
+   }
+  }finally{
+   if(snapshot!=null && !snapshot.isRecycled)snapshot.recycle()
   }
   val previous=result
   result=updated
@@ -1245,18 +1257,18 @@ private data class PhotoAdjustments(
    }
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
     Text(if(showOriginal)"Original" else if(aiResult!=null)"IA x4 aplicada" else "Prévia editada",color=Color(0xFFB7A4FF),fontSize=12.sp,fontWeight=FontWeight.SemiBold)
-    TextButton(onClick={showOriginal=!showOriginal}){Text(if(showOriginal)"Ver edição" else "Comparar original")}
+    TextButton(onClick={showOriginal=!showOriginal},enabled=!busy){Text(if(showOriginal)"Ver edição" else "Comparar original")}
    }
    Text("AJUSTES",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
     OutlinedButton(onClick={undoEdit()},enabled=undoStack.isNotEmpty() && !busy,modifier=Modifier.weight(1f)){Text("Desfazer")}
     OutlinedButton(onClick={redoEdit()},enabled=redoStack.isNotEmpty() && !busy,modifier=Modifier.weight(1f)){Text("Refazer")}
    }
-   Adjust("Brilho",brightness,-0.5f..0.5f){applyEdits(edits.copy(brightness=it))}
-   Adjust("Contraste",contrast,0.5f..1.8f){applyEdits(edits.copy(contrast=it))}
-   Adjust("Saturação",saturation,0f..2f){applyEdits(edits.copy(saturation=it))}
-   Adjust("Temperatura",temperature,-1f..1f){applyEdits(edits.copy(temperature=it))}
-   Adjust("Matiz",tint,-1f..1f){applyEdits(edits.copy(tint=it))}
+   Adjust("Brilho",brightness,-0.5f..0.5f,enabled=!busy){applyEdits(edits.copy(brightness=it))}
+   Adjust("Contraste",contrast,0.5f..1.8f,enabled=!busy){applyEdits(edits.copy(contrast=it))}
+   Adjust("Saturação",saturation,0f..2f,enabled=!busy){applyEdits(edits.copy(saturation=it))}
+   Adjust("Temperatura",temperature,-1f..1f,enabled=!busy){applyEdits(edits.copy(temperature=it))}
+   Adjust("Matiz",tint,-1f..1f,enabled=!busy){applyEdits(edits.copy(tint=it))}
    Text("RECORTE",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
     listOf(0f to "Original",1f to "1:1",1.3333334f to "4:3",1.7777778f to "16:9").forEach{(ratio,label)->FilterChip(selected=if(ratio==0f)edits.cropRatio==0f else kotlin.math.abs(edits.cropRatio-ratio)<0.01f,onClick={applyEdits(edits.copy(cropRatio=ratio),invalidateAi=false)},enabled=!busy,label={Text(label)})}
@@ -1272,20 +1284,26 @@ private data class PhotoAdjustments(
      Text("Modelo neural x4 processado em blocos no próprio celular. A saída é limitada a 4096 px no lado maior para controlar memória. Na primeira utilização, o modelo é baixado; depois pode funcionar offline.",color=Color(0xFFB7C2D6),fontSize=12.sp)
      Button(onClick={
       val input=result ?: source
-      if(input!=null && !busy) {
+      if(input!=null && !busy && !input.isRecycled) {
        busy=true
        showOriginal=false
        status="Preparando o modelo e aprimorando a imagem..."
        scope.launch {
+        var inputSnapshot:Bitmap?=null
         try {
-         val enhanced=withContext(Dispatchers.IO){OfflinePhotoEnhancer.enhance(ctx,input)}
+         inputSnapshot=input.copy(Bitmap.Config.ARGB_8888,false)
+          ?: throw IllegalStateException("Sem memória para criar uma cópia segura da imagem.")
+         val enhanced=withContext(Dispatchers.IO){OfflinePhotoEnhancer.enhance(ctx,inputSnapshot)}
          val previousAi=aiResult
          aiResult=enhanced
          if(previousAi!=null && previousAi!==source && previousAi!==result && !previousAi.isRecycled)previousAi.recycle()
          status="Aprimoramento concluído. A imagem original continua intacta."
         } catch(e:Exception) {
          status="Não foi possível aprimorar: "+(e.message ?: "erro no modelo ou no processamento.")
-        } finally { busy=false }
+        } finally {
+         inputSnapshot?.let{if(!it.isRecycled)it.recycle()}
+         busy=false
+        }
        }
       }
      },enabled=!busy && !exporting,modifier=Modifier.fillMaxWidth()) {
@@ -1333,9 +1351,9 @@ private data class PhotoAdjustments(
  }
 }
 
-@Composable private fun Adjust(label:String,value:Float,range:ClosedFloatingPointRange<Float>,change:(Float)->Unit) {
+@Composable private fun Adjust(label:String,value:Float,range:ClosedFloatingPointRange<Float>,enabled:Boolean=true,change:(Float)->Unit) {
  Row(verticalAlignment=Alignment.CenterVertically){Text(label,color=Color.White,fontSize=13.sp);Spacer(Modifier.weight(1f));Text(String.format(Locale.US,"%.2f",value),color=Color.LightGray,fontSize=12.sp)}
- Slider(value=value,onValueChange=change,valueRange=range)
+ Slider(value=value,onValueChange=change,valueRange=range,enabled=enabled)
 }
 private fun decodePreview(input: java.io.InputStream, maxSide:Int=3072): Bitmap? {
  val bytes=input.readBytes()
