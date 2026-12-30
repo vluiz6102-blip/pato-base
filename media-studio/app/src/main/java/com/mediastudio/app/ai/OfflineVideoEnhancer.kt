@@ -109,7 +109,7 @@ object OfflineVideoEnhancer {
                 }
 
                 coroutineContext.ensureActive()
-                val videoSequence = EditedMediaItemSequence.withVideoFrom(frameItems)
+                val videoSequence = EditedMediaItemSequence.Builder(frameItems).build()
                 val composition = if (containsAudio(context, uri)) {
                     val clipping = MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(safeStart)
@@ -122,7 +122,7 @@ object OfflineVideoEnhancer {
                     val audioEdited = EditedMediaItem.Builder(audioItem)
                         .setRemoveVideo(true)
                         .build()
-                    val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioEdited))
+                    val audioSequence = EditedMediaItemSequence.Builder(listOf(audioEdited)).build()
                     Composition.Builder(videoSequence, audioSequence).build()
                 } else {
                     Composition.Builder(videoSequence).build()
