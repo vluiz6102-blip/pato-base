@@ -682,6 +682,7 @@ private data class PhotoAdjustments(
  val tint=edits.tint
  val undoStack=remember(uri,project?.id){mutableStateListOf<PhotoAdjustments>()}
  val redoStack=remember(uri,project?.id){mutableStateListOf<PhotoAdjustments>()}
+ var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
  var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
  var currentProject by remember(uri,project?.id){mutableStateOf(project)}
  fun applyEdits(next:PhotoAdjustments){
@@ -711,7 +712,6 @@ private data class PhotoAdjustments(
   }
  }
  var savingProject by remember{mutableStateOf(false)}
- var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
  var status by remember(uri){mutableStateOf("")}
  var busy by remember(uri){mutableStateOf(false)}
  var exporting by remember{mutableStateOf(false)}
