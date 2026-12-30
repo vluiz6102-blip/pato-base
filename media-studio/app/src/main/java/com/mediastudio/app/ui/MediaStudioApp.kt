@@ -66,6 +66,9 @@ import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextOverlay
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.text.font.FontWeight
@@ -499,12 +502,28 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
 }
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun playerKey(uri:android.net.Uri?,projectId:String?)=uri?.toString().orEmpty()+"|"+projectId.orEmpty()
+
 @Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,project:SavedAudioProject?,onPick:()->Unit,onBack:()->Unit) {
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
  val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
- val player=remember(context,uri,sessionId) {
-  if(uri==null)null else ExoPlayer.Builder(context).build().apply{if(sessionId>0)setAudioSessionId(sessionId);setMediaItem(MediaItem.fromUri(uri));prepare()}
+ val noiseGate=remember(context,uri){NoiseGateAudioProcessor()}
+ var noiseReduction by remember(playerKey(uri,project?.id)){mutableFloatStateOf(0f)}
+ LaunchedEffect(noiseGate,noiseReduction){noiseGate.setStrength(noiseReduction)}
+ val renderersFactory=remember(context,noiseGate){
+  object:DefaultRenderersFactory(context){
+   override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioTrackPlaybackParams:Boolean):AudioSink{
+    return DefaultAudioSink.Builder(context)
+     .setEnableFloatOutput(enableFloatOutput)
+     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+     .setAudioProcessors(arrayOf(noiseGate))
+     .build()
+   }
+  }
+ }
+ val player=remember(context,uri,sessionId,renderersFactory) {
+  if(uri==null)null else ExoPlayer.Builder(context,renderersFactory).build().apply{if(sessionId>0)setAudioSessionId(sessionId);setMediaItem(MediaItem.fromUri(uri));prepare()}
  }
  DisposableEffect(player){onDispose{player?.release()}}
  val effects=remember(player,sessionId){if(sessionId>0)AudioEffects(sessionId)else null}
@@ -549,6 +568,8 @@ private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
   AudioControl("Espacialização virtual",surround){surround=it;profile="Personalizado"}
   AudioControl("Realce de clareza",clarity){clarity=it;profile="Personalizado"}
   AudioControl("Controle dinâmico",dynamicRange){dynamicRange=it;profile="Personalizado"}
+  AudioControl("Redução de ruído ambiente",noiseReduction){noiseReduction=it}
+  Text("O gate atenua sons muito baixos durante a reprodução PCM. Não é restauração espectral e pode cortar vozes suaves quando ajustado alto.",color=Color(0xFF8997AE),fontSize=11.sp)
   Button(onClick={
    if(uri!=null && !savingAudioProject){
     savingAudioProject=true
