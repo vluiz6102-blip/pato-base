@@ -46,6 +46,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.transformer.EditedMediaItem
@@ -60,6 +62,7 @@ import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextOverlay
 import androidx.media3.exoplayer.ExoPlayer
@@ -161,6 +164,7 @@ fun MediaStudioApp() {
  var videoBrightness by remember(uri,project?.id){mutableFloatStateOf(project?.brightness ?: 0f)}
  var videoContrast by remember(uri,project?.id){mutableFloatStateOf(project?.contrast ?: 0f)}
  var videoSaturation by remember(uri,project?.id){mutableFloatStateOf(project?.saturation ?: 1f)}
+ var videoSpeed by remember(uri,project?.id){mutableFloatStateOf(project?.speed ?: 1f)}
  var videoRotation by remember(uri,project?.id){mutableIntStateOf(project?.rotationDegrees ?: 0)}
  var overlayText by remember(uri,project?.id){mutableStateOf(project?.overlayText ?: "")}
  var outputHeight by remember(uri,project?.id){mutableIntStateOf(project?.outputHeight ?: 0)}
@@ -258,7 +262,7 @@ fun MediaStudioApp() {
      scope.launch{
       try{
        val saved=withContext(Dispatchers.IO){
-        VideoProjectStore.save(context,orderedClips,currentVideoProject?.id,startMs.toLong(),endMs.toLong(),videoBrightness,videoContrast,videoSaturation,videoRotation,overlayText,outputHeight,outputFps,muteAudio)
+        VideoProjectStore.save(context,orderedClips,currentVideoProject?.id,startMs.toLong(),endMs.toLong(),videoBrightness,videoContrast,videoSaturation,videoSpeed,videoRotation,overlayText,outputHeight,outputFps,muteAudio)
        }
        currentVideoProject=saved
        status="Projeto de vídeo salvo em Meus Projetos."
@@ -370,6 +374,10 @@ fun MediaStudioApp() {
    Adjust("Brilho",videoBrightness,-0.5f..0.5f){videoBrightness=it}
    Adjust("Contraste",videoContrast,-0.5f..0.5f){videoContrast=it}
    Adjust("Saturação",videoSaturation,0f..2f){videoSaturation=it}
+   Text("VELOCIDADE",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(.5f to "0,5x",.75f to "0,75x",1f to "1x",1.5f to "1,5x",2f to "2x").forEach{(speed,label)->FilterChip(selected=videoSpeed==speed,onClick={videoSpeed=speed},enabled=!exporting && !aiVideoRunning,label={Text(label)})}
+   }
    Text("ROTAÇÃO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
     listOf(0,90,180,270).forEach{degrees->FilterChip(selected=videoRotation==degrees,onClick={videoRotation=degrees},enabled=!exporting,label={Text("$degrees°")})}
@@ -414,9 +422,13 @@ fun MediaStudioApp() {
       try{
        val clip=MediaItem.ClippingConfiguration.Builder().setStartPositionMs(start).setEndPositionMs(end).build()
        val item=MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build()
+       val sourceHasAudio=hasAudioTrack(context,uri)
+       val linkedSpeed=if(videoSpeed!=1f && !muteAudio && sourceHasAudio)Effects.createExperimentalSpeedChangingEffect(fixedSpeedProvider(videoSpeed))else null
        val videoEffects=Effects(
-        emptyList(),
+        linkedSpeed?.let{listOf(it.first)}?:emptyList(),
         buildList {
+         linkedSpeed?.second?.let{add(it)}
+         if(videoSpeed!=1f && linkedSpeed==null)add(SpeedChangeEffect(videoSpeed))
          add(Brightness(videoBrightness))
          add(Contrast(videoContrast))
          add(HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build())
@@ -456,6 +468,19 @@ fun MediaStudioApp() {
    OutlinedButton(onClick=onPick,modifier=Modifier.fillMaxWidth()){Text("Trocar vídeo")}
   }
  }
+}
+private fun fixedSpeedProvider(speed:Float):SpeedProvider=object:SpeedProvider{
+ override fun getSpeed(presentationTimeUs:Long)=speed
+ override fun getNextSpeedChangeTimeUs(timeUs:Long)=C.TIME_UNSET
+}
+private fun hasAudioTrack(context:Context,uri:android.net.Uri):Boolean{
+ val extractor=android.media.MediaExtractor()
+ return try{
+  extractor.setDataSource(context,uri,null)
+  (0 until extractor.trackCount).any{index->
+   extractor.getTrackFormat(index).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/")==true
+  }
+ }catch(_:Exception){false}finally{extractor.release()}
 }
 private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
  if(!file.exists() || file.length()==0L)return false
