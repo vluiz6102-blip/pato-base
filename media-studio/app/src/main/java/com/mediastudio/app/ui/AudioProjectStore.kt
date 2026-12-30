@@ -17,6 +17,7 @@ data class SavedAudioProject(
     val spatial:Float,
     val clarity:Float,
     val dynamics:Float,
+    val noiseReduction:Float,
     val createdAt:Long
 )
 
@@ -41,6 +42,7 @@ object AudioProjectStore {
                         spatial=item.optDouble("spatial",0.35).toFloat(),
                         clarity=item.optDouble("clarity",0.35).toFloat(),
                         dynamics=item.optDouble("dynamics",0.45).toFloat(),
+                        noiseReduction=item.optDouble("noiseReduction",0.0).toFloat(),
                         createdAt=item.optLong("createdAt",0L)
                     ))
                 }
@@ -56,7 +58,8 @@ object AudioProjectStore {
         bass:Float,
         spatial:Float,
         clarity:Float,
-        dynamics:Float
+        dynamics:Float,
+        noiseReduction:Float = 0f
     ):SavedAudioProject{
         try{
             context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -75,6 +78,7 @@ object AudioProjectStore {
             spatial=spatial,
             clarity=clarity,
             dynamics=dynamics,
+            noiseReduction=noiseReduction.coerceIn(0f,1f),
             createdAt=now
         )
         val all=load(context).filterNot{it.id==id}+project
@@ -88,6 +92,7 @@ object AudioProjectStore {
                 .put("spatial",item.spatial.toDouble())
                 .put("clarity",item.clarity.toDouble())
                 .put("dynamics",item.dynamics.toDouble())
+                .put("noiseReduction",item.noiseReduction.toDouble())
                 .put("createdAt",item.createdAt))
         }
         context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putString(KEY,array.toString()).apply()
