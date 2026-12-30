@@ -711,7 +711,9 @@ private data class PhotoAdjustments(
  val contrast:Float=1f,
  val saturation:Float=1f,
  val temperature:Float=0f,
- val tint:Float=0f
+ val tint:Float=0f,
+ val rotationDegrees:Int=0,
+ val cropRatio:Float=0f
 )
 
 @Composable private fun PhotoLab(modifier:Modifier,uri:android.net.Uri?,project:SavedPhotoProject?,onPick:()->Unit,onBack:()->Unit) {
@@ -724,7 +726,9 @@ private data class PhotoAdjustments(
    contrast=project?.contrast ?: 1f,
    saturation=project?.saturation ?: 1f,
    temperature=project?.temperature ?: 0f,
-   tint=project?.tint ?: 0f
+   tint=project?.tint ?: 0f,
+   rotationDegrees=project?.rotationDegrees ?: 0,
+   cropRatio=project?.cropRatio ?: 0f
   ))
  }
  val brightness=edits.brightness
@@ -737,13 +741,13 @@ private data class PhotoAdjustments(
  var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
  var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
  var currentProject by remember(uri,project?.id){mutableStateOf(project)}
- fun applyEdits(next:PhotoAdjustments){
+ fun applyEdits(next:PhotoAdjustments,invalidateAi:Boolean=true){
   if(next!=edits){
    undoStack.add(edits)
    if(undoStack.size>40)undoStack.removeAt(0)
    redoStack.clear()
    edits=next
-   aiResult=null
+   if(invalidateAi)aiResult=null
    showOriginal=false
   }
  }
@@ -786,7 +790,9 @@ private data class PhotoAdjustments(
    source?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
   }
  }
- val finalBitmap=aiResult ?: result
+ val finalBitmap=remember(aiResult,result,edits.rotationDegrees,edits.cropRatio){
+  (aiResult ?: result)?.let{transformPhoto(it,edits.rotationDegrees,edits.cropRatio)}
+ }
  val displayed=if(showOriginal)source else finalBitmap
 
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -823,6 +829,14 @@ private data class PhotoAdjustments(
    Adjust("Saturação",saturation,0f..2f){applyEdits(edits.copy(saturation=it))}
    Adjust("Temperatura",temperature,-1f..1f){applyEdits(edits.copy(temperature=it))}
    Adjust("Matiz",tint,-1f..1f){applyEdits(edits.copy(tint=it))}
+   Text("RECORTE",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(0f to "Original",1f to "1:1",1.3333334f to "4:3",1.7777778f to "16:9").forEach{(ratio,label)->FilterChip(selected=if(ratio==0f)edits.cropRatio==0f else kotlin.math.abs(edits.cropRatio-ratio)<0.01f,onClick={applyEdits(edits.copy(cropRatio=ratio),invalidateAi=false)},enabled=!busy,label={Text(label)})}
+   }
+   Text("ROTAÇÃO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf(0,90,180,270).forEach{degrees->FilterChip(selected=edits.rotationDegrees==degrees,onClick={applyEdits(edits.copy(rotationDegrees=degrees),invalidateAi=false)},enabled=!busy,label={Text(degrees.toString()+"°")})}
+   }
 
    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)) {
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -856,7 +870,7 @@ private data class PhotoAdjustments(
      scope.launch{
       try{
        val saved=withContext(Dispatchers.IO){
-        PhotoProjectStore.save(ctx,uri,currentProject?.id,brightness,contrast,saturation,temperature,tint)
+        PhotoProjectStore.save(ctx,uri,currentProject?.id,brightness,contrast,saturation,temperature,tint,edits.rotationDegrees,edits.cropRatio)
        }
        currentProject=saved
        status="Projeto salvo em Meus Projetos."
@@ -911,6 +925,28 @@ private fun adjust(src:Bitmap,brightness:Float,contrast:Float,saturation:Float,t
  sat.postConcat(cm)
  Canvas(out).drawBitmap(src,0f,0f,Paint(Paint.ANTI_ALIAS_FLAG).apply{colorFilter=ColorMatrixColorFilter(sat)})
  return out
+}
+private fun transformPhoto(source:Bitmap,rotationDegrees:Int,cropRatio:Float):Bitmap {
+ val rotated=if(rotationDegrees%360!=0){
+  val matrix=android.graphics.Matrix().apply{postRotate(rotationDegrees.toFloat())}
+  Bitmap.createBitmap(source,0,0,source.width,source.height,matrix,true)
+ }else source
+ if(cropRatio<=0f)return rotated
+ val currentRatio=rotated.width.toFloat()/rotated.height.toFloat()
+ val cropWidth: Int
+ val cropHeight: Int
+ if(currentRatio>cropRatio){
+  cropHeight=rotated.height
+  cropWidth=(cropHeight*cropRatio).toInt().coerceIn(1,rotated.width)
+ }else{
+  cropWidth=rotated.width
+  cropHeight=(cropWidth/cropRatio).toInt().coerceIn(1,rotated.height)
+ }
+ val left=(rotated.width-cropWidth)/2
+ val top=(rotated.height-cropHeight)/2
+ val cropped=Bitmap.createBitmap(rotated,left,top,cropWidth,cropHeight)
+ if(rotated!==source && cropped!==rotated)rotated.recycle()
+ return cropped
 }
 private fun export(ctx:android.content.Context,b:Bitmap):Boolean {
  val v=ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"MEDIA_STUDIO_"+SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())+".jpg");put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");if(Build.VERSION.SDK_INT>=29)put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/MediaStudio")}
