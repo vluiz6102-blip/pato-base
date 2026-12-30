@@ -24,6 +24,7 @@ data class SavedVideoProject(
     val outputHeight: Int,
     val outputFps: Int,
     val muteAudio: Boolean,
+    val aiOutputEdge: Int,
     val createdAt: Long
 )
 
@@ -63,6 +64,7 @@ object VideoProjectStore {
                             outputHeight = item.optInt("outputHeight", 0),
                             outputFps = item.optInt("outputFps", 30),
                             muteAudio = item.optBoolean("muteAudio", false),
+                            aiOutputEdge = item.optInt("aiOutputEdge", 1920),
                             createdAt = item.optLong("createdAt", 0L)
                         )
                     )
@@ -88,7 +90,8 @@ object VideoProjectStore {
         overlayText: String,
         outputHeight: Int,
         outputFps: Int,
-        muteAudio: Boolean
+        muteAudio: Boolean,
+        aiOutputEdge: Int = 1920
     ): SavedVideoProject {
         require(uris.isNotEmpty()) { "Adicione pelo menos um vídeo ao projeto." }
         uris.forEach { uri ->
@@ -122,6 +125,7 @@ object VideoProjectStore {
             outputHeight = outputHeight,
             outputFps = outputFps,
             muteAudio = muteAudio,
+            aiOutputEdge = aiOutputEdge.coerceIn(1280, 3840),
             createdAt = now
         )
 
@@ -146,6 +150,7 @@ object VideoProjectStore {
                     .put("outputHeight", item.outputHeight)
                     .put("outputFps", item.outputFps)
                     .put("muteAudio", item.muteAudio)
+                    .put("aiOutputEdge", item.aiOutputEdge)
                     .put("createdAt", item.createdAt)
             )
         }
@@ -178,6 +183,7 @@ object VideoProjectStore {
                     .put("outputHeight", item.outputHeight)
                     .put("outputFps", item.outputFps)
                     .put("muteAudio", item.muteAudio)
+                    .put("aiOutputEdge", item.aiOutputEdge)
                     .put("createdAt", item.createdAt)
             )
         }
