@@ -142,6 +142,7 @@ fun MediaStudioApp() {
  var videoBrightness by remember(uri){mutableFloatStateOf(0f)}
  var videoContrast by remember(uri){mutableFloatStateOf(0f)}
  var videoSaturation by remember(uri){mutableFloatStateOf(1f)}
+ var muteAudio by remember(uri){mutableStateOf(false)}
  var exporting by remember(uri){mutableStateOf(false)}
  var exportPercent by remember(uri){mutableIntStateOf(0)}
  var status by remember(uri){mutableStateOf("")}
@@ -195,6 +196,10 @@ fun MediaStudioApp() {
    Adjust("Brilho",videoBrightness,-0.5f..0.5f){videoBrightness=it}
    Adjust("Contraste",videoContrast,-0.5f..0.5f){videoContrast=it}
    Adjust("Saturação",videoSaturation,0f..2f){videoSaturation=it}
+   Row(verticalAlignment=Alignment.CenterVertically){
+    Checkbox(checked=muteAudio,onCheckedChange={muteAudio=it},enabled=!exporting)
+    Text("Remover áudio original",color=Color.White,fontSize=13.sp)
+   }
    if(exporting){
     LinearProgressIndicator(progress=exportPercent/100f,modifier=Modifier.fillMaxWidth())
     Text("Exportando MP4: $exportPercent%",color=Color(0xFFB7A4FF),fontSize=12.sp)
@@ -216,7 +221,7 @@ fun MediaStudioApp() {
          HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build()
         )
        )
-       val edited=EditedMediaItem.Builder(item).setEffects(videoEffects).build()
+       val edited=EditedMediaItem.Builder(item).setEffects(videoEffects).setRemoveAudio(muteAudio).build()
        val file=File(context.cacheDir,"media_studio_clip_"+System.currentTimeMillis()+".mp4")
        outputFile=file;exportPercent=0;status="Preparando exportação..."
        val listener=object:Transformer.Listener{
