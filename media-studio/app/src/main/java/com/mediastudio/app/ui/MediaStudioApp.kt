@@ -50,6 +50,10 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.Effects
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
@@ -133,6 +137,9 @@ fun MediaStudioApp() {
  var durationMs by remember(uri){mutableLongStateOf(0L)}
  var startMs by remember(uri){mutableFloatStateOf(0f)}
  var endMs by remember(uri){mutableFloatStateOf(0f)}
+ var videoBrightness by remember(uri){mutableFloatStateOf(0f)}
+ var videoContrast by remember(uri){mutableFloatStateOf(0f)}
+ var videoSaturation by remember(uri){mutableFloatStateOf(1f)}
  var exporting by remember(uri){mutableStateOf(false)}
  var exportPercent by remember(uri){mutableIntStateOf(0)}
  var status by remember(uri){mutableStateOf("")}
@@ -182,6 +189,10 @@ fun MediaStudioApp() {
    Slider(value=endMs.coerceIn(endMin,durationMs.toFloat().coerceAtLeast(endMin)),onValueChange={endMs=it},valueRange=endMin..durationMs.toFloat().coerceAtLeast(endMin+1f),enabled=durationMs>1000L && !exporting)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={endMs=player.currentPosition.coerceIn((startMs.toLong()+1000L).coerceAtMost(durationMs),durationMs).toFloat()},enabled=durationMs>1000L && !exporting){Text("Marcar fim atual")}}
    Text("Duração selecionada: "+formatAudioTime((endMs-startMs).toLong()),color=Color(0xFFB7C2D6),fontSize=12.sp)
+   Text("AJUSTES DE IMAGEM",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Adjust("Brilho",videoBrightness,-0.5f..0.5f){videoBrightness=it}
+   Adjust("Contraste",videoContrast,-0.5f..0.5f){videoContrast=it}
+   Adjust("Saturação",videoSaturation,0f..2f){videoSaturation=it}
    if(exporting){
     LinearProgressIndicator(progress=exportPercent/100f,modifier=Modifier.fillMaxWidth())
     Text("Exportando MP4: $exportPercent%",color=Color(0xFFB7A4FF),fontSize=12.sp)
@@ -195,7 +206,15 @@ fun MediaStudioApp() {
       try{
        val clip=MediaItem.ClippingConfiguration.Builder().setStartPositionMs(start).setEndPositionMs(end).build()
        val item=MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build()
-       val edited=EditedMediaItem.Builder(item).build()
+       val videoEffects=Effects(
+        emptyList(),
+        listOf(
+         Brightness(videoBrightness),
+         Contrast(videoContrast),
+         HslAdjustment.Builder().adjustSaturation((videoSaturation-1f)*100f).build()
+        )
+       )
+       val edited=EditedMediaItem.Builder(item).setEffects(videoEffects).build()
        val file=File(context.cacheDir,"media_studio_clip_"+System.currentTimeMillis()+".mp4")
        outputFile=file;exportPercent=0;status="Preparando exportação..."
        val listener=object:Transformer.Listener{
