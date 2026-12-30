@@ -41,6 +41,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.Composition
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.io.File
 import java.util.Date
 import java.util.Locale
 
@@ -116,42 +124,115 @@ fun MediaStudioApp() {
 }
 
 
-@Composable private fun VideoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
+@OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable private fun VideoLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit){
  val context=LocalContext.current
- Column(modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-  Row(verticalAlignment=Alignment.CenterVertically) {
+ val scope=rememberCoroutineScope()
+ var durationMs by remember(uri){mutableLongStateOf(0L)}
+ var startMs by remember(uri){mutableFloatStateOf(0f)}
+ var endMs by remember(uri){mutableFloatStateOf(0f)}
+ var exporting by remember(uri){mutableStateOf(false)}
+ var exportPercent by remember(uri){mutableIntStateOf(0)}
+ var status by remember(uri){mutableStateOf("")}
+ var activeTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
+ var outputFile by remember(uri){mutableStateOf<File?>(null)}
+ val player=remember(context,uri){
+  if(uri==null)null else ExoPlayer.Builder(context).build().apply{
+   addListener(object:Player.Listener{
+    override fun onPlaybackStateChanged(state:Int){
+     if(state==Player.STATE_READY && duration>0L){durationMs=duration;if(endMs<=0f)endMs=duration.toFloat()}
+    }
+   })
+   setMediaItem(MediaItem.fromUri(uri));prepare()
+  }
+ }
+ DisposableEffect(player){onDispose{player?.release()}}
+ LaunchedEffect(exporting,activeTransformer){
+  while(exporting){
+   val holder=ProgressHolder()
+   val state=activeTransformer?.getProgress(holder)?:return@LaunchedEffect
+   if(state==Transformer.PROGRESS_STATE_AVAILABLE)exportPercent=holder.progress
+   delay(500)
+  }
+ }
+ Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  Row(verticalAlignment=Alignment.CenterVertically){
    TextButton(onClick=onBack){Text("← Voltar")}
    Text("VIDEO LAB",color=Color.White,fontWeight=FontWeight.Bold)
    Spacer(Modifier.weight(1f))
    TextButton(onClick=onPick){Text("Abrir vídeo")}
   }
-  if(uri==null) {
-   Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
-    Column(horizontalAlignment=Alignment.CenterHorizontally) {
-     Text("Escolha um vídeo para reproduzir",color=Color.White)
-     Button(onClick=onPick){Text("Selecionar vídeo")}
-    }
+  if(uri==null || player==null){
+   Box(Modifier.fillMaxWidth().height(280.dp),contentAlignment=Alignment.Center){
+    Column(horizontalAlignment=Alignment.CenterHorizontally){Text("Escolha um vídeo para editar",color=Color.White);Button(onClick=onPick){Text("Selecionar vídeo")}}
    }
-  } else {
-   val player= remember(context,uri) {
-    ExoPlayer.Builder(context).build().apply {
-     setMediaItem(MediaItem.fromUri(uri))
-     prepare()
-    }
+  }else{
+   AndroidView(factory={vc->PlayerView(vc).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(220.dp))
+   Text("CORTAR E EXPORTAR",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+   Text("Início: "+formatAudioTime(startMs.toLong()),color=Color.White,fontSize=13.sp)
+   Slider(value=startMs.coerceIn(0f,(durationMs-1000L).coerceAtLeast(0L).toFloat()),onValueChange={v->
+    startMs=v.coerceAtMost((durationMs-1000L).coerceAtLeast(0L).toFloat())
+    if(endMs<startMs+1000f)endMs=(startMs+1000f).coerceAtMost(durationMs.toFloat())
+   },valueRange=0f..(durationMs-1000L).coerceAtLeast(0L).toFloat().coerceAtLeast(1f),enabled=durationMs>1000L && !exporting)
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={startMs=player.currentPosition.coerceAtMost((durationMs-1000L).coerceAtLeast(0L)).toFloat()},enabled=durationMs>1000L && !exporting){Text("Marcar início atual")}}
+   Text("Fim: "+formatAudioTime(endMs.toLong()),color=Color.White,fontSize=13.sp)
+   val endMin=(startMs+1000f).coerceAtMost(durationMs.toFloat()).coerceAtLeast(0f)
+   Slider(value=endMs.coerceIn(endMin,durationMs.toFloat().coerceAtLeast(endMin)),onValueChange={endMs=it},valueRange=endMin..durationMs.toFloat().coerceAtLeast(endMin+1f),enabled=durationMs>1000L && !exporting)
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={endMs=player.currentPosition.coerceIn((startMs.toLong()+1000L).coerceAtMost(durationMs),durationMs).toFloat()},enabled=durationMs>1000L && !exporting){Text("Marcar fim atual")}}
+   Text("Duração selecionada: "+formatAudioTime((endMs-startMs).toLong()),color=Color(0xFFB7C2D6),fontSize=12.sp)
+   if(exporting){
+    LinearProgressIndicator(progress={exportPercent/100f},modifier=Modifier.fillMaxWidth())
+    Text("Exportando MP4: $exportPercent%",color=Color(0xFFB7A4FF),fontSize=12.sp)
+    OutlinedButton(onClick={activeTransformer?.cancel();outputFile?.delete();exporting=false;activeTransformer=null;status="Exportação cancelada."},modifier=Modifier.fillMaxWidth()){Text("Cancelar exportação")}
+   }else{
+    Button(onClick={
+     val start=startMs.toLong().coerceAtLeast(0L)
+     val end=endMs.toLong().coerceAtMost(durationMs)
+     if(end<=start || end-start<500L){status="Escolha um intervalo de pelo menos meio segundo."}
+     else{
+      try{
+       val clip=MediaItem.ClippingConfiguration.Builder().setStartPositionMs(start).setEndPositionMs(end).build()
+       val item=MediaItem.Builder().setUri(uri).setClippingConfiguration(clip).build()
+       val edited=EditedMediaItem.Builder(item).build()
+       val file=File(context.cacheDir,"media_studio_clip_"+System.currentTimeMillis()+".mp4")
+       outputFile=file;exportPercent=0;status="Preparando exportação..."
+       val listener=object:Transformer.Listener{
+        override fun onCompleted(composition:Composition,result:ExportResult){
+         scope.launch{
+          val saved=withContext(Dispatchers.IO){exportVideoToMediaStore(context,file)}
+          file.delete();exporting=false;activeTransformer=null;exportPercent=100
+          status=if(saved)"Vídeo salvo em Movies/MediaStudio." else "A edição terminou, mas não foi possível salvar na galeria."
+         }
+        }
+        override fun onError(composition:Composition,result:ExportResult,exception:ExportException){
+         file.delete();exporting=false;activeTransformer=null;status="Falha ao exportar: "+(exception.message?: "formato não suportado.")
+        }
+       }
+       val worker=Transformer.Builder(context).addListener(listener).build()
+       activeTransformer=worker;exporting=true;status="Cortando e codificando vídeo..."
+       worker.start(edited,file.absolutePath)
+      }catch(e:Exception){exporting=false;status="Não foi possível iniciar: "+(e.message?:"erro desconhecido")}
+     }
+    },enabled=durationMs>1000L && endMs>startMs && !exporting,modifier=Modifier.fillMaxWidth()){Text("Exportar trecho em MP4")}
    }
-   DisposableEffect(player) { onDispose { player.release() } }
-   AndroidView(
-    factory={ viewContext -> PlayerView(viewContext).apply { this.player=player; useController=true } },
-    update={ it.player=player },
-    modifier=Modifier.fillMaxWidth().height(250.dp)
-   )
-   Text("REPRODUÇÃO LOCAL",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
-   Text("Reprodução e busca na linha do tempo usam o player do Android. O arquivo original não é alterado.",color=Color(0xFFB7C2D6),fontSize=14.sp)
-   OutlinedButton(onClick=onPick){Text("Trocar vídeo")}
+   Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
+   Text("A exportação cria um novo MP4 e preserva o arquivo original. O tempo depende da resolução, do codec e do processador do celular.",color=Color(0xFF8997AE),fontSize=11.sp)
+   OutlinedButton(onClick=onPick,modifier=Modifier.fillMaxWidth()){Text("Trocar vídeo")}
   }
  }
 }
-
+private fun exportVideoToMediaStore(context:Context,file:File):Boolean{
+ if(!file.exists() || file.length()==0L)return false
+ val values=ContentValues().apply{
+  put(MediaStore.Video.Media.DISPLAY_NAME,"MEDIA_STUDIO_"+SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())+".mp4")
+  put(MediaStore.Video.Media.MIME_TYPE,"video/mp4")
+  if(Build.VERSION.SDK_INT>=29)put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/MediaStudio")
+ }
+ val dest=context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:return false
+ return try{
+  context.contentResolver.openOutputStream(dest)?.use{out->file.inputStream().use{input->input.copyTo(out)}}?:false
+ }catch(_:Exception){context.contentResolver.delete(dest,null,null);false}
+}
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
