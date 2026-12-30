@@ -23,17 +23,14 @@ object OfflinePhotoEnhancer {
 
     fun enhance(context: Context, input: Bitmap): Bitmap {
         val model = ensureModel(context)
-        val maxSide = selectInputLimit(context)
-        val longest = maxOf(input.width, input.height)
-        val scale = minOf(1f, maxSide.toFloat() / longest.toFloat())
-        val working = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                input,
-                (input.width * scale).roundToInt().coerceAtLeast(1),
-                (input.height * scale).roundToInt().coerceAtLeast(1),
-                true
-            )
-        } else input
+        val tileSize = selectTileSize(context)
+        val overlap = 16
+        val scale = minOf(1f, 4096f / (maxOf(input.width, input.height) * 4f))
+        val outputWidth = (input.width * 4f * scale).roundToInt().coerceAtLeast(1)
+        val outputHeight = (input.height * 4f * scale).roundToInt().coerceAtLeast(1)
+        val output = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 
         val env = OrtEnvironment.getEnvironment()
         var options = OrtSession.SessionOptions()
@@ -49,12 +46,70 @@ object OfflinePhotoEnhancer {
                 options.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
                 session = env.createSession(model.absolutePath, options)
             }
-            val activeSession = session ?: throw IllegalStateException("Não foi possível iniciar o modelo de IA.")
-            return runInference(env, activeSession, working)
+            val activeSession = session
+                ?: throw IllegalStateException("Não foi possível iniciar o modelo de IA.")
+            val horizontalTiles = (input.width + tileSize - 1) / tileSize
+            val verticalTiles = (input.height + tileSize - 1) / tileSize
+
+            for (row in 0 until verticalTiles) {
+                for (column in 0 until horizontalTiles) {
+                    val coreLeft = column * tileSize
+                    val coreTop = row * tileSize
+                    val coreRight = minOf(input.width, coreLeft + tileSize)
+                    val coreBottom = minOf(input.height, coreTop + tileSize)
+                    val expandedLeft = maxOf(0, coreLeft - overlap)
+                    val expandedTop = maxOf(0, coreTop - overlap)
+                    val expandedRight = minOf(input.width, coreRight + overlap)
+                    val expandedBottom = minOf(input.height, coreBottom + overlap)
+                    val tile = Bitmap.createBitmap(
+                        input,
+                        expandedLeft,
+                        expandedTop,
+                        expandedRight - expandedLeft,
+                        expandedBottom - expandedTop
+                    )
+                    val enhancedTile = try {
+                        runInference(env, activeSession, tile)
+                    } finally {
+                        if (tile !== input) tile.recycle()
+                    }
+
+                    try {
+                        val sourceRect = android.graphics.Rect(
+                            (coreLeft - expandedLeft) * 4,
+                            (coreTop - expandedTop) * 4,
+                            (coreRight - expandedLeft) * 4,
+                            (coreBottom - expandedTop) * 4
+                        )
+                        val destinationRect = android.graphics.RectF(
+                            coreLeft * 4f * scale,
+                            coreTop * 4f * scale,
+                            coreRight * 4f * scale,
+                            coreBottom * 4f * scale
+                        )
+                        canvas.drawBitmap(enhancedTile, sourceRect, destinationRect, paint)
+                    } finally {
+                        enhancedTile.recycle()
+                    }
+                }
+            }
+            return output
+        } catch (error: Exception) {
+            output.recycle()
+            throw error
         } finally {
             try { session?.close() } catch (_: Exception) {}
             try { options.close() } catch (_: Exception) {}
-            if (working !== input) working.recycle()
+        }
+    }
+
+    private fun selectTileSize(context: Context): Int {
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memory = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+        return when {
+            memory.availMem >= 3_000_000_000L -> 384
+            memory.availMem >= 1_500_000_000L -> 320
+            else -> 256
         }
     }
 
