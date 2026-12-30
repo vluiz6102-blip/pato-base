@@ -992,7 +992,10 @@ private data class ProjectLists(
  var projects by remember{mutableStateOf<List<SavedPhotoProject>>(emptyList())}
  var videoProjects by remember{mutableStateOf<List<SavedVideoProject>>(emptyList())}
  var audioProjects by remember{mutableStateOf<List<SavedAudioProject>>(emptyList())}
- LaunchedEffect(Unit){
+ var refreshProjects by remember{mutableIntStateOf(0)}
+ var pendingDelete by remember{mutableStateOf<Pair<String,String>?>(null)}
+ val scope=rememberCoroutineScope()
+ LaunchedEffect(refreshProjects){
   val stored=withContext(Dispatchers.IO){
    ProjectLists(PhotoProjectStore.load(context),VideoProjectStore.load(context),AudioProjectStore.load(context),loadRecentExports(context))
   }
@@ -1011,7 +1014,10 @@ private data class ProjectLists(
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
      Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
      Text("Projeto de foto • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
-     Text("Toque para continuar editando",color=Color(0xFFB7A4FF),fontSize=11.sp)
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      Text("Toque para continuar editando",color=Color(0xFFB7A4FF),fontSize=11.sp,modifier=Modifier.weight(1f))
+      TextButton(onClick={pendingDelete="photo" to project.id}){Text("Excluir")}
+     }
     }
    }
   }
@@ -1022,7 +1028,10 @@ private data class ProjectLists(
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
      Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
      Text("Vídeo • "+project.sourceUris.size+" clipes • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
-     Text("Toque para reabrir a edição",color=Color(0xFFB7A4FF),fontSize=11.sp)
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      Text("Toque para reabrir a edição",color=Color(0xFFB7A4FF),fontSize=11.sp,modifier=Modifier.weight(1f))
+      TextButton(onClick={pendingDelete="video" to project.id}){Text("Excluir")}
+     }
     }
    }
   }
@@ -1033,7 +1042,10 @@ private data class ProjectLists(
     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
      Text(project.name,color=Color.White,fontWeight=FontWeight.SemiBold)
      Text("Áudio • "+SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.getDefault()).format(Date(project.createdAt)),color=Color(0xFF9EABC2),fontSize=11.sp)
-     Text("Toque para reabrir o perfil de som",color=Color(0xFFB7A4FF),fontSize=11.sp)
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      Text("Toque para reabrir o perfil de som",color=Color(0xFFB7A4FF),fontSize=11.sp,modifier=Modifier.weight(1f))
+      TextButton(onClick={pendingDelete="audio" to project.id}){Text("Excluir")}
+     }
     }
    }
   }
@@ -1048,6 +1060,30 @@ private data class ProjectLists(
     }
    }
   }
+ }
+ if(pendingDelete!=null){
+  AlertDialog(
+   onDismissRequest={pendingDelete=null},
+   title={Text("Excluir projeto?")},
+   text={Text("Esta ação remove apenas o projeto salvo no MEDIA STUDIO. Os arquivos originais e exportados não serão apagados.")},
+   confirmButton={
+    TextButton(onClick={
+     val target=pendingDelete
+     pendingDelete=null
+     if(target!=null)scope.launch{
+      withContext(Dispatchers.IO){
+       when(target.first){
+        "photo"->PhotoProjectStore.delete(context,target.second)
+        "video"->VideoProjectStore.delete(context,target.second)
+        "audio"->AudioProjectStore.delete(context,target.second)
+       }
+      }
+      refreshProjects++
+     }
+    }){Text("Excluir")}
+   },
+   dismissButton={TextButton(onClick={pendingDelete=null}){Text("Cancelar")}}
+  )
  }
 }
 
