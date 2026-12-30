@@ -152,13 +152,9 @@ fun MediaStudioApp() {
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable private fun AudioLab(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit) {
  val context=LocalContext.current
- var sessionId by remember(uri){mutableIntStateOf(0)}
- val player=remember(context,uri) {
-  if(uri==null)null else {
-   val id=(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
-   sessionId=id
-   ExoPlayer.Builder(context).build().apply{if(id>0)setAudioSessionId(id);setMediaItem(MediaItem.fromUri(uri));prepare()}
-  }
+ val sessionId=remember(context,uri){if(uri!=null)(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()else 0}
+ val player=remember(context,uri,sessionId) {
+  if(uri==null)null else ExoPlayer.Builder(context).build().apply{if(sessionId>0)setAudioSessionId(sessionId);setMediaItem(MediaItem.fromUri(uri));prepare()}
  }
  DisposableEffect(player){onDispose{player?.release()}}
  val effects=remember(player,sessionId){if(sessionId>0)AudioEffects(sessionId)else null}
