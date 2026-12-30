@@ -200,16 +200,18 @@ fun MediaStudioApp() {
    setMediaItem(MediaItem.fromUri(uri));prepare()
   }
  }
- val currentVideoResources by rememberUpdatedState(
-  listOfNotNull(activeTransformer,aiVideoTransformer,outputFile,aiVideoOutput,aiVideoPrepared)
- )
+ val latestVideoTransformer=rememberUpdatedState(activeTransformer)
+ val latestAiVideoTransformer=rememberUpdatedState(aiVideoTransformer)
+ val latestVideoOutput=rememberUpdatedState(outputFile)
+ val latestAiVideoOutput=rememberUpdatedState(aiVideoOutput)
+ val latestAiVideoPrepared=rememberUpdatedState(aiVideoPrepared)
  DisposableEffect(Unit){
   onDispose{
-   activeTransformer?.cancel()
-   aiVideoTransformer?.cancel()
-   outputFile?.delete()
-   aiVideoOutput?.delete()
-   aiVideoPrepared?.close()
+   latestVideoTransformer.value?.cancel()
+   latestAiVideoTransformer.value?.cancel()
+   latestVideoOutput.value?.delete()
+   latestAiVideoOutput.value?.delete()
+   latestAiVideoPrepared.value?.close()
   }
  }
  DisposableEffect(player){onDispose{player?.release()}}
