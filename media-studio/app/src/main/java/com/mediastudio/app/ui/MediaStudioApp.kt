@@ -80,10 +80,12 @@ fun MediaStudioApp() {
  var videoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var audioUri by remember { mutableStateOf<android.net.Uri?>(null) }
  var toolsUri by remember { mutableStateOf<android.net.Uri?>(null) }
+ var toolsVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){photoUri=uri;page=Page.PHOTO} }
  val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if(uri!=null){videoUri=uri;page=Page.VIDEO} }
  val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> audioUri=uri; page=Page.AUDIO }
  val toolsPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsUri=uri; page=Page.TOOLS }
+ val toolsVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> toolsVideoUri=uri; page=Page.TOOLS }
  Scaffold(containerColor=Color(0xFF090D18),bottomBar={
   NavigationBar(containerColor=Color(0xFF111827)) {
    NavigationBarItem(page==Page.HOME,{page=Page.HOME},{Text("⌂")},label={Text("Início")})
@@ -98,7 +100,7 @@ fun MediaStudioApp() {
    Page.VIDEO -> VideoLab(Modifier.padding(pad),videoUri,{picker.launch("video/*")},{page=Page.HOME})
    Page.AUDIO -> AudioLab(Modifier.padding(pad),audioUri,{audioPicker.launch("audio/*")},{page=Page.HOME})
    Page.SMART -> SmartEngine(Modifier.padding(pad),{page=Page.HOME})
-   Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,{toolsPicker.launch("image/*")},{page=Page.HOME})
+   Page.TOOLS -> MediaTools(Modifier.padding(pad),toolsUri,toolsVideoUri,{toolsPicker.launch("image/*")},{toolsVideoPicker.launch("video/*")},{page=Page.HOME})
    Page.PROJECTS -> ProjectsScreen(Modifier.padding(pad),{page=Page.HOME})
    else -> ModuleScreen(Modifier.padding(pad),page.name.replace("_"," "),{page=Page.HOME})
   }
@@ -382,27 +384,44 @@ private fun readDeviceProfile(context:Context):DeviceProfile{
 private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000L).toInt();return String.format(Locale.US,"%d:%02d",total/60,total%60)}
 
 
-@Composable private fun MediaTools(modifier:Modifier,uri:android.net.Uri?,onPick:()->Unit,onBack:()->Unit){
+@OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable private fun MediaTools(
+ modifier:Modifier,
+ imageUri:android.net.Uri?,
+ videoUri:android.net.Uri?,
+ onPickImage:()->Unit,
+ onPickVideo:()->Unit,
+ onBack:()->Unit
+){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
- var bitmap by remember(uri){mutableStateOf<Bitmap?>(null)}
- var format by remember(uri){mutableStateOf("JPEG")}
- var maxDimension by remember(uri){mutableFloatStateOf(4096f)}
- var quality by remember(uri){mutableFloatStateOf(90f)}
+ var bitmap by remember(imageUri){mutableStateOf<Bitmap?>(null)}
+ var format by remember(imageUri){mutableStateOf("JPEG")}
+ var maxDimension by remember(imageUri){mutableFloatStateOf(4096f)}
+ var quality by remember(imageUri){mutableFloatStateOf(90f)}
  var busy by remember{mutableStateOf(false)}
+ var exporting by remember{mutableStateOf(false)}
+ var extractingAudio by remember{mutableStateOf(false)}
+ var transformer by remember{mutableStateOf<Transformer?>(null)}
+ var tempFile by remember{mutableStateOf<File?>(null)}
+ var progress by remember{mutableIntStateOf(0)}
  var status by remember{mutableStateOf("")}
- LaunchedEffect(uri){if(uri!=null){busy=true;bitmap=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{decodePreview(it,4096)}};busy=false}}
+ LaunchedEffect(imageUri){if(imageUri!=null){busy=true;bitmap=withContext(Dispatchers.IO){context.contentResolver.openInputStream(imageUri)?.use{decodePreview(it,4096)}};busy=false}}
+ LaunchedEffect(exporting,transformer){
+  while(exporting){val holder=ProgressHolder();val state=transformer?.getProgress(holder)?:return@LaunchedEffect;if(state==Transformer.PROGRESS_STATE_AVAILABLE)progress=holder.progress;delay(500)}
+ }
  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("MEDIA TOOLS",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick=onPick){Text("Abrir imagem")}}
-  Text("CONVERSOR DE IMAGENS",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
-  if(bitmap==null){
-   Box(Modifier.fillMaxWidth().height(280.dp),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){if(busy)CircularProgressIndicator()else{Text("Converta e redimensione imagens",color=Color.White);Button(onClick=onPick){Text("Selecionar imagem")}}}}
-  }else{
-   Card(Modifier.fillMaxWidth().height(220.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(18.dp)){Image(bitmap!!.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit)}
+  Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=onBack){Text("← Voltar")};Text("MEDIA TOOLS",color=Color.White,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f))}
+  Text("IMAGENS",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   OutlinedButton(onClick=onPickImage,modifier=Modifier.weight(1f)){Text(if(imageUri==null)"Selecionar imagem" else "Trocar imagem")}
+   OutlinedButton(onClick=onPickVideo,modifier=Modifier.weight(1f)){Text(if(videoUri==null)"Selecionar vídeo" else "Trocar vídeo")}
+  }
+  if(busy && bitmap==null)Box(Modifier.fillMaxWidth().height(140.dp),contentAlignment=Alignment.Center){CircularProgressIndicator()}
+  else if(bitmap!=null){
+   Card(Modifier.fillMaxWidth().height(200.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF151D2D)),shape=RoundedCornerShape(18.dp)){Image(bitmap!!.asImageBitmap(),null,Modifier.fillMaxSize().padding(6.dp),contentScale=ContentScale.Fit)}
    Text("Formato de saída",color=Color.White,fontWeight=FontWeight.SemiBold)
-   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    listOf("JPEG","PNG","WEBP").forEach{f->FilterChip(selected=format==f,onClick={format=f},label={Text(f)})}
-   }
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("JPEG","PNG","WEBP").forEach{f->FilterChip(selected=format==f,onClick={format=f},label={Text(f)})}}
    Text("Maior lado: ${maxDimension.toInt()} px",color=Color.White,fontSize=13.sp)
    Slider(value=maxDimension,onValueChange={maxDimension=it},valueRange=512f..4096f,steps=6)
    Text("Qualidade: ${quality.toInt()}%",color=Color.White,fontSize=13.sp)
@@ -411,14 +430,78 @@ private fun formatAudioTime(ms:Long):String{val total=(ms.coerceAtLeast(0L)/1000
     val src=bitmap
     if(src!=null){busy=true;status="";scope.launch{
      val ok=withContext(Dispatchers.IO){exportConvertedImage(context,src,format,maxDimension.toInt(),quality.toInt())}
-     busy=false;status=if(ok)"Arquivo salvo em Pictures/MediaStudio" else "Não foi possível converter esta imagem."
+     busy=false;status=if(ok)"Imagem convertida em Pictures/MediaStudio" else "Falha na conversão da imagem."
     }}
-   },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"Convertendo..." else "Converter e salvar")}
-   Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
-   Text("A conversão trabalha numa cópia e mantém o arquivo original intacto. Imagens muito grandes são carregadas com limite de 4096 px nesta versão.",color=Color(0xFF8997AE),fontSize=11.sp)
+   },enabled=!busy && !exporting,modifier=Modifier.fillMaxWidth()){Text(if(busy)"Convertendo..." else "Converter imagem")}
+  }else Text("JPEG, PNG e WEBP com redimensionamento e qualidade ajustável.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+  Divider(color=Color(0xFF27344A))
+  Text("VÍDEOS E ÁUDIO",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+  if(videoUri==null)Text("Selecione um vídeo para converter para MP4 ou extrair sua faixa de áudio.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+  else{
+   Text("Vídeo carregado. O arquivo original será preservado.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+   if(exporting){
+    LinearProgressIndicator(progress=progress/100f,modifier=Modifier.fillMaxWidth())
+    Text("Processando: $progress%",color=Color(0xFFB7A4FF),fontSize=12.sp)
+    OutlinedButton(onClick={transformer?.cancel();tempFile?.delete();transformer=null;exporting=false;status="Operação cancelada."},modifier=Modifier.fillMaxWidth()){Text("Cancelar")}
+   }else{
+    Button(onClick={startVideoToolExport(context,videoUri,false,scope,{worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=false;progress=0;status="Convertendo vídeo para MP4..."},{message->exporting=false;transformer=null;tempFile=null;status=message})},enabled=!exporting,modifier=Modifier.fillMaxWidth()){Text("Converter vídeo para MP4")}
+    OutlinedButton(onClick={startVideoToolExport(context,videoUri,true,scope,{worker,file->transformer=worker;tempFile=file;exporting=true;extractingAudio=true;progress=0;status="Extraindo áudio..."},{message->exporting=false;transformer=null;tempFile=null;status=message})},enabled=!exporting,modifier=Modifier.fillMaxWidth()){Text("Extrair áudio")}
+   }
   }
+  Text(status,color=Color(0xFFB7A4FF),fontSize=12.sp)
+  Text("Conversões são processadas localmente e geram arquivos novos. A compatibilidade final depende dos codecs presentes no Android.",color=Color(0xFF8997AE),fontSize=11.sp)
  }
 }
+private fun startVideoToolExport(
+ context:Context,
+ uri:android.net.Uri,
+ extractAudio:Boolean,
+ scope:kotlinx.coroutines.CoroutineScope,
+ onStarted:(Transformer,File)->Unit,
+ onFinished:(String)->Unit
+){
+ val suffix=if(extractAudio)"m4a" else "mp4"
+ val file=File(context.cacheDir,"media_studio_tool_"+System.currentTimeMillis()+"."+suffix)
+ val listener=object:Transformer.Listener{
+  override fun onCompleted(composition:Composition,result:ExportResult){
+   scope.launch{
+    val saved=withContext(Dispatchers.IO){copyToolOutputToMediaStore(context,file,extractAudio)}
+    file.delete()
+    onFinished(if(saved){if(extractAudio)"Áudio salvo em Music/MediaStudio." else "Vídeo MP4 salvo em Movies/MediaStudio."}else "Processamento concluído, mas não foi possível salvar o arquivo.")
+   }
+  }
+  override fun onError(composition:Composition,result:ExportResult,exception:ExportException){
+   file.delete()
+   onFinished("Falha no processamento: "+(exception.message?:"formato não suportado."))
+  }
+ }
+ try{
+  val builder=EditedMediaItem.Builder(MediaItem.fromUri(uri))
+  if(extractAudio)builder.setRemoveVideo(true)
+  val worker=Transformer.Builder(context).addListener(listener).build()
+  onStarted(worker,file)
+  worker.start(builder.build(),file.absolutePath)
+ }catch(e:Exception){file.delete();onFinished("Não foi possível iniciar: "+(e.message?:"erro desconhecido"))}
+}
+private fun copyToolOutputToMediaStore(context:Context,file:File,audio:Boolean):Boolean{
+ if(!file.exists()||file.length()==0L)return false
+ val collection=if(audio)MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+ val folder=if(audio)"Music/MediaStudio" else "Movies/MediaStudio"
+ val ext=if(audio)"m4a" else "mp4"
+ val mime=if(audio)"audio/mp4" else "video/mp4"
+ val values=ContentValues().apply{
+  put(MediaStore.MediaColumns.DISPLAY_NAME,"MEDIA_STUDIO_"+SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())+"."+ext)
+  put(MediaStore.MediaColumns.MIME_TYPE,mime)
+  if(Build.VERSION.SDK_INT>=29)put(MediaStore.MediaColumns.RELATIVE_PATH,folder)
+ }
+ val destination=context.contentResolver.insert(collection,values)?:return false
+ return try{
+  val stream=context.contentResolver.openOutputStream(destination)?:return false
+  stream.use{out->file.inputStream().use{input->input.copyTo(out)}}
+  true
+ }catch(_:Exception){context.contentResolver.delete(destination,null,null);false}
+}
+
 private fun exportConvertedImage(ctx:Context,source:Bitmap,format:String,maxSide:Int,quality:Int):Boolean{
  val longSide=maxOf(source.width,source.height)
  val scale=minOf(1f,maxSide.toFloat()/longSide.toFloat())
