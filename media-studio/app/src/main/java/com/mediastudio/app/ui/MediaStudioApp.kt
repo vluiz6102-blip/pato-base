@@ -1,6 +1,7 @@
 package com.mediastudio.app.ui
 
 import com.mediastudio.app.ai.OfflinePhotoEnhancer
+import com.mediastudio.app.ai.OfflineVideoEnhancer
 
 import android.content.ContentValues
 import android.content.Context
@@ -67,6 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -164,6 +167,13 @@ fun MediaStudioApp() {
  var status by remember(uri){mutableStateOf("")}
  var activeTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
  var outputFile by remember(uri){mutableStateOf<File?>(null)}
+ var aiVideoRunning by remember(uri){mutableStateOf(false)}
+ var aiVideoProgress by remember(uri){mutableIntStateOf(0)}
+ var aiVideoStatus by remember(uri){mutableStateOf("")}
+ var aiVideoJob by remember(uri){mutableStateOf<Job?>(null)}
+ var aiVideoTransformer by remember(uri){mutableStateOf<Transformer?>(null)}
+ var aiVideoOutput by remember(uri){mutableStateOf<File?>(null)}
+ var aiVideoPrepared by remember(uri){mutableStateOf<OfflineVideoEnhancer.PreparedExport?>(null)}
  var orderedClips by remember(clips,project?.id){mutableStateOf(project?.sourceUris?.map{android.net.Uri.parse(it)} ?: clips)}
  var currentVideoProject by remember(uri,project?.id){mutableStateOf(project)}
  var savingVideoProject by remember{mutableStateOf(false)}
@@ -183,6 +193,14 @@ fun MediaStudioApp() {
    val holder=ProgressHolder()
    val state=activeTransformer?.getProgress(holder)?:return@LaunchedEffect
    if(state==Transformer.PROGRESS_STATE_AVAILABLE)exportPercent=holder.progress
+   delay(500)
+  }
+ }
+ LaunchedEffect(aiVideoRunning,aiVideoTransformer){
+  while(aiVideoRunning){
+   val holder=ProgressHolder()
+   val state=aiVideoTransformer?.getProgress(holder)
+   if(state==Transformer.PROGRESS_STATE_AVAILABLE)aiVideoProgress=95+(holder.progress*5/100)
    delay(500)
   }
  }
@@ -259,6 +277,90 @@ fun MediaStudioApp() {
    Slider(value=endMs.coerceIn(endMin,durationMs.toFloat().coerceAtLeast(endMin)),onValueChange={endMs=it},valueRange=endMin..durationMs.toFloat().coerceAtLeast(endMin+1f),enabled=durationMs>1000L && !exporting)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={endMs=player.currentPosition.coerceIn((startMs.toLong()+1000L).coerceAtMost(durationMs),durationMs).toFloat()},enabled=durationMs>1000L && !exporting){Text("Marcar fim atual")}}
    Text("Duração selecionada: "+formatAudioTime((endMs-startMs).toLong()),color=Color(0xFFB7C2D6),fontSize=12.sp)
+   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF17233A)),shape=RoundedCornerShape(18.dp)){
+    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Text("AI VIDEO RESTORE",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
+     Text("A IA amplia e restaura cada quadro no aparelho, preservando a faixa de áudio original quando disponível. Limite atual: trechos de até 8 segundos.",color=Color(0xFFB7C2D6),fontSize=12.sp)
+     if(aiVideoRunning){
+      LinearProgressIndicator(progress=aiVideoProgress/100f,modifier=Modifier.fillMaxWidth())
+      Text("$aiVideoProgress% • $aiVideoStatus",color=Color(0xFFB7A4FF),fontSize=12.sp)
+      OutlinedButton(onClick={
+       aiVideoJob?.cancel()
+       aiVideoTransformer?.cancel()
+       aiVideoOutput?.delete()
+       aiVideoPrepared?.close()
+       aiVideoRunning=false
+       aiVideoTransformer=null
+       aiVideoPrepared=null
+       aiVideoStatus="Restauração cancelada."
+      },modifier=Modifier.fillMaxWidth()){Text("Cancelar restauração")}
+     }else{
+      Button(onClick={
+       val source=uri
+       val trimStart=startMs.toLong().coerceAtLeast(0L)
+       val trimEnd=endMs.toLong().coerceAtMost(durationMs)
+       if(source==null)aiVideoStatus="Selecione um vídeo primeiro."
+       else if(trimEnd-trimStart !in 500L..OfflineVideoEnhancer.MAX_DURATION_MS)aiVideoStatus="Ajuste o trecho para até 8 segundos."
+       else{
+        aiVideoRunning=true
+        aiVideoProgress=0
+        aiVideoStatus="Preparando quadros..."
+        aiVideoJob=scope.launch{
+         var prepared:OfflineVideoEnhancer.PreparedExport?=null
+         try{
+          prepared=OfflineVideoEnhancer.prepare(context,source,trimStart,trimEnd){percent,message->
+           withContext(Dispatchers.Main){aiVideoProgress=percent;aiVideoStatus=message}
+          }
+          aiVideoPrepared=prepared
+          val file=File(context.cacheDir,"media_studio_ai_video_"+System.currentTimeMillis()+".mp4")
+          aiVideoOutput=file
+          val listener=object:Transformer.Listener{
+           override fun onCompleted(composition:Composition,result:ExportResult){
+            scope.launch{
+             val saved=withContext(Dispatchers.IO){exportVideoToMediaStore(context,file)}
+             file.delete()
+             prepared?.close()
+             aiVideoPrepared=null
+             aiVideoTransformer=null
+             aiVideoRunning=false
+             aiVideoProgress=100
+             aiVideoStatus=if(saved)"Vídeo aprimorado salvo em Movies/MediaStudio." else "IA concluída, mas não foi possível salvar o MP4."
+            }
+           }
+           override fun onError(composition:Composition,result:ExportResult,exception:ExportException){
+            file.delete()
+            prepared?.close()
+            aiVideoPrepared=null
+            aiVideoTransformer=null
+            aiVideoRunning=false
+            aiVideoStatus="Falha na exportação da IA: "+(exception.message?:"formato incompatível.")
+           }
+          }
+          val worker=Transformer.Builder(context).addListener(listener).build()
+          aiVideoTransformer=worker
+          aiVideoStatus="Codificando vídeo aprimorado..."
+          worker.start(prepared.composition,file.absolutePath)
+         }catch(e:CancellationException){
+          prepared?.close()
+          aiVideoPrepared=null
+          aiVideoRunning=false
+          aiVideoStatus="Restauração cancelada."
+          throw e
+         }catch(e:Exception){
+          prepared?.close()
+          aiVideoPrepared=null
+          aiVideoTransformer=null
+          aiVideoRunning=false
+          aiVideoStatus="Não foi possível aprimorar: "+(e.message?:"erro desconhecido.")
+         }
+        }
+       }
+      },enabled=!exporting && durationMs>0L,modifier=Modifier.fillMaxWidth()){Text("Aprimorar vídeo com IA")}
+     }
+     Text(aiVideoStatus,color=Color(0xFF9EABC2),fontSize=11.sp)
+     Text("Este primeiro motor é quadro a quadro. Cenas com muito movimento podem apresentar pequenas diferenças entre quadros; ainda não há estabilização temporal neural.",color=Color(0xFF8997AE),fontSize=11.sp)
+    }
+   }
    Text("AJUSTES DE IMAGEM",color=Color(0xFFB7A4FF),fontWeight=FontWeight.Bold,fontSize=12.sp)
    Adjust("Brilho",videoBrightness,-0.5f..0.5f){videoBrightness=it}
    Adjust("Contraste",videoContrast,-0.5f..0.5f){videoContrast=it}
