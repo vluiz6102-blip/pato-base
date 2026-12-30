@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -1142,6 +1143,7 @@ private data class PhotoAdjustments(
  val undoStack=remember(uri,project?.id){mutableStateListOf<PhotoAdjustments>()}
  val redoStack=remember(uri,project?.id){mutableStateListOf<PhotoAdjustments>()}
  var aiResult by remember(uri){mutableStateOf<Bitmap?>(null)}
+ var result by remember(uri){mutableStateOf<Bitmap?>(null)}
  var showOriginal by remember(uri,project?.id){mutableStateOf(false)}
  var currentProject by remember(uri,project?.id){mutableStateOf(project)}
  fun clearAiResult(){val old=aiResult;aiResult=null;if(old!=null && old!==source && old!==result && !old.isRecycled)old.recycle()}
@@ -1179,21 +1181,24 @@ private data class PhotoAdjustments(
  LaunchedEffect(uri) {
   if(uri!=null) {
    busy=true
+   val retired=listOfNotNull(source,result,aiResult).distinct()
+   source=null
+   result=null
+   aiResult=null
+   showOriginal=false
+   // Let Compose replace the old preview before releasing its backing bitmaps.
+   withFrameNanos { }
+   retired.forEach{if(!it.isRecycled)it.recycle()}
    try {
-    val previousSource=source
     val decoded=withContext(Dispatchers.IO) {
      ctx.contentResolver.openInputStream(uri)?.use{decodePreview(it)}
     }
     source=decoded
-    if(previousSource!=null && previousSource!==decoded && !previousSource.isRecycled)previousSource.recycle()
-    aiResult?.let{if(it!==previousSource && !it.isRecycled)it.recycle()}
-    aiResult=null
     if(source==null)status="Não foi possível abrir esta imagem."
    } catch(e:Exception) { status=e.message ?: "Falha ao carregar a imagem." }
    finally { busy=false }
   }
  }
- var result by remember(uri){mutableStateOf<Bitmap?>(null)}
  LaunchedEffect(source,brightness,contrast,saturation,temperature,tint) {
   val updated=withContext(Dispatchers.Default) {
    source?.takeIf{!it.isRecycled}?.let{adjust(it,brightness,contrast,saturation,temperature,tint)}
@@ -1223,7 +1228,7 @@ private data class PhotoAdjustments(
    TextButton(onClick=onBack){Text("← Voltar")}
    Text("PHOTO LAB",color=Color.White,fontWeight=FontWeight.Bold)
    Spacer(Modifier.weight(1f))
-   TextButton(onClick=onPick){Text("Abrir foto")}
+   TextButton(onClick=onPick,enabled=!busy && !exporting){Text("Abrir foto")}
   }
   if(busy && source==null) {
    Box(Modifier.fillMaxWidth().height(300.dp),contentAlignment=Alignment.Center){CircularProgressIndicator()}
